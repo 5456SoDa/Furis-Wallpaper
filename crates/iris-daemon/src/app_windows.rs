@@ -143,6 +143,11 @@ struct App {
     locked_now: bool,
     suspended_now: bool,
     lock_checked_at: Instant,
+    /// Next time a missing broadcast slot may be recreated.
+    missing_checked_at: Instant,
+    /// Consecutive failed recreations. Backs the retry off so a monitor
+    /// that keeps failing does not reload a 4K asset every second.
+    missing_retries: u32,
 }
 
 struct PlaylistState {
@@ -242,6 +247,8 @@ async fn serve_async(
         locked_now: false,
         suspended_now: false,
         lock_checked_at: Instant::now(),
+        missing_checked_at: Instant::now(),
+        missing_retries: 0,
     };
     app.sync_outputs();
     tracing::info!("listening on {name}");
@@ -419,6 +426,7 @@ impl App {
     fn tick(&mut self) {
         self.playlist_step();
         self.restore_step();
+        self.missing_slot_step();
         match pump_messages() {
             PumpEvent::DisplayChange => self.hotplug(),
             PumpEvent::ExplorerRestart => self.reattach_desktop(),
@@ -508,6 +516,46 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Recreate a broadcast slot that vanished mid-session.
+    ///
+    /// A game that changes the display mode can make `hotplug` drop a slot
+    /// for a monitor that is only missing for a moment, or make the first
+    /// recreate fail. Without this step nothing ever brings it back. The
+    /// check runs at most once a second and only when a broadcast config
+    /// exists, so an idle daemon does no extra work.
+    fn missing_slot_step(&mut self) {
+        if self.broadcast.is_none() && self.web_broadcast.is_none() {
+            self.missing_retries = 0;
+            return;
+        }
+        let now = Instant::now();
+        if now < self.missing_checked_at {
+            return;
+        }
+        if !self.has_bare_monitor() {
+            self.missing_retries = 0;
+            return;
+        }
+        tracing::info!("missing wallpaper slot; recreating it");
+        self.hotplug();
+        if self.has_bare_monitor() {
+            self.missing_retries = self.missing_retries.saturating_add(1);
+        } else {
+            self.missing_retries = 0;
+        }
+        // 1 s, 2 s, 4 s ... capped at 32 s between attempts.
+        let delay = 1u64 << self.missing_retries.min(5);
+        self.missing_checked_at = Instant::now() + Duration::from_secs(delay);
+    }
+
+    /// True when a live monitor has no slot of either kind.
+    fn has_bare_monitor(&self) -> bool {
+        self.monitors.iter().any(|monitor| {
+            !self.slots.contains_key(&monitor.device_name)
+                && !self.webs.contains_key(&monitor.device_name)
+        })
     }
 
     /// True while Windows shows the lock screen. Refreshed once a second.
@@ -700,6 +748,13 @@ impl App {
                 return;
             }
         };
+        // An empty list during a mode change is a momentary state, not a
+        // removed display. Keeping the slots avoids losing the wallpaper
+        // for good when the second display-change event never arrives.
+        if monitors.is_empty() && (!self.slots.is_empty() || !self.webs.is_empty()) {
+            tracing::info!("hotplug: monitor list empty during a display change; keeping slots");
+            return;
+        }
         let live: Vec<String> = monitors
             .iter()
             .map(|monitor| monitor.device_name.clone())

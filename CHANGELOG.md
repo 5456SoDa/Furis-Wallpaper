@@ -43,9 +43,11 @@ Lumora uses a two-part version: `0.1.x` is a patch line.
   reader silently fell back to software decoding and used several CPU
   cores for 4K clips. The fps cap now also paces the decoder thread,
   and the presenter skips redraws when no new frame is due.
-- On machines whose default GPU is AMD, hardware decode readback faults
-  in the AMD driver when the app also renders on the same GPU, so those
-  machines use software decode instead of crashing.
+- The wallpaper stayed frozen after a fullscreen game returned to the
+  desktop when the Lumora window was open. The occlusion check counted the
+  Lumora window itself as a covering window, so playback stayed paused. The
+  check now skips Lumora's own window. A slot lost during a display-mode
+  change is also recreated within a second instead of staying gone.
 
 ## [0.1.3] - 2026-12-11
 

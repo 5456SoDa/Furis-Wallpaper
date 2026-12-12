@@ -340,7 +340,7 @@ fn probe_windows_covered(outputs: &[PixelRect]) -> Vec<bool> {
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn is_ignored_window(hwnd: windows::Win32::Foundation::HWND) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId};
 
     let mut class_buf = [0u16; 64];
     // SAFETY: `hwnd` is a window the caller just received from GetForegroundWindow.
@@ -352,10 +352,17 @@ fn is_ignored_window(hwnd: windows::Win32::Foundation::HWND) -> bool {
     }
     let end = usize::try_from(length).unwrap_or(0).min(class_buf.len());
     let name = String::from_utf16_lossy(&class_buf[..end]);
-    matches!(
-        name.as_str(),
-        "IrisWallpaper" | "Progman" | "WorkerW" | "Shell_TrayWnd"
-    )
+    // The manager window is ours: an open Lumora window must not count as
+    // an occluder, or the wallpaper stays paused while the user watches
+    // the manager. Tauri names the class "Tauri Window"; the daemon itself
+    // runs in the same process tree, so also skip our own PID.
+    let mut pid: u32 = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid == std::process::id()
+        || matches!(
+            name.as_str(),
+            "IrisWallpaper" | "Progman" | "WorkerW" | "Shell_TrayWnd" | "Tauri Window"
+        )
 }
 
 #[cfg(test)]
