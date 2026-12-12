@@ -48,6 +48,11 @@ Lumora uses a two-part version: `0.1.x` is a patch line.
   Lumora window itself as a covering window, so playback stayed paused. The
   check now skips Lumora's own window. A slot lost during a display-mode
   change is also recreated within a second instead of staying gone.
+- The uninstaller skipped its own cleanup, so the previous desktop picture
+  was not restored and `%LOCALAPPDATA%\iris\state` stayed on disk. The
+  check meant to protect another Lumora install also matched the install
+  being removed. It now compares the install folder, so a normal uninstall
+  restores the picture and removes the state and the staged video cache.
 
 ## [0.1.3] - 2026-12-11
 

@@ -15,25 +15,39 @@
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "IrisDaemon"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon"
   StrCmp $LOCALAPPDATA "" iris_cleanup_done
-  ; Skip state removal when a Lumora install already exists somewhere else:
-  ; this runs when the new installer uninstalls the old Iris first.
+  ; Skip the cleanup only when another Lumora install keeps the state alive:
+  ; this runs when the new installer uninstalls an old install first.
+  ; A normal uninstall own the running $INSTDIR, so it always cleans up.
   ; When Lumora does not exist yet, still keep the saved wallpaper aside
   ; in $TEMP so the new installer can put it back (see IrisBackupActive).
-  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Lumora" "DisplayName"
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Lumora" "InstallLocation"
   StrCmp $0 "" iris_cleanup_keep
-  Goto iris_cleanup_done
+  StrCpy $1 $0 1
+  StrCmp $1 '"' 0 +2
+    StrCpy $0 $0 -1 1
+  StrCmp $0 "$INSTDIR" iris_cleanup_keep
+  ${If} ${FileExists} "$0\lumora.exe"
+    Goto iris_cleanup_done
+  ${EndIf}
   iris_cleanup_keep:
   ${If} ${FileExists} "$LOCALAPPDATA\iris\state\active-wallpaper.json"
     CopyFiles /SILENT "$LOCALAPPDATA\iris\state\active-wallpaper.json" "$TEMP\lumora-active-wallpaper-backup.json"
   ${EndIf}
   ; Put back the Windows desktop picture saved before the first apply.
+  ; FileRead takes the handle first, then the output variable.
+  StrCpy $0 ""
   IfFileExists "$LOCALAPPDATA\iris\state\original-wallpaper.txt" 0 iris_no_restore
   ClearErrors
   FileOpen $1 "$LOCALAPPDATA\iris\state\original-wallpaper.txt" r
   IfErrors iris_no_restore
-  FileRead $0 $1
+  FileRead $1 $0
   FileClose $1
   StrCmp $0 "" iris_no_restore
+  ; Never set a picture that is not on disk: that clears the desktop.
+  ${IfNot} ${FileExists} "$0"
+    DetailPrint "The saved wallpaper is gone, keeping the current picture."
+    Goto iris_no_restore
+  ${EndIf}
   DetailPrint "Restoring your previous desktop wallpaper: $0"
   System::Call "user32::SystemParametersInfoW(i 20, i 0, t r0, i 3) i .r"
   iris_no_restore:
