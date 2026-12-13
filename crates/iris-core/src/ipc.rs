@@ -1,4 +1,4 @@
-//! JSON-RPC 2.0 messages carried between the manager and `iris-daemon`.
+//! JSON-RPC 2.0 messages carried between the manager and `lumora-daemon`.
 //!
 //! Frames are length-prefixed so a payload may contain any byte:
 //!
@@ -183,6 +183,10 @@ pub struct WallpaperConfig {
     /// Pause this wallpaper when a game is detected.
     #[serde(default = "default_true")]
     pub pause_on_game: bool,
+    /// Let the wallpaper react to the system mouse (Windows daemon reads
+    /// the cursor itself; the manager pointer still works when this is on).
+    #[serde(default = "default_true")]
+    pub react_to_mouse: bool,
     /// Presentation cap while on battery. `None` keeps [`Self::fps_cap`].
     #[serde(default = "default_battery_fps")]
     pub battery_fps: Option<u32>,
@@ -951,6 +955,7 @@ mod tests {
             scale: ScaleMode::Fit,
             pause_on_fullscreen: true,
             pause_on_game: false,
+            react_to_mouse: true,
             battery_fps: Some(15),
             render_scale: 1.0,
             battery_static: false,

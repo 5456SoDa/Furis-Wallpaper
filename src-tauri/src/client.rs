@@ -1,4 +1,4 @@
-//! Async length-prefixed client for `iris-daemon`.
+//! Async length-prefixed client for `lumora-daemon`.
 //!
 //! Linux dials the Unix socket. Windows dials `\\.\pipe\iris-ipc-{username}`.
 //! One [`DaemonClient`] is shared by Tauri commands and the tray. Reads and
@@ -14,8 +14,7 @@ use std::time::Duration;
 use iris_core::ipc::{IpcRequest, IpcResponse, Outcome};
 use iris_core::{
     IpcCall, IpcEndpoint, MonitorInfo, MonitorTarget, PlaylistStatus, RequestId, ResponseBody,
-    TelemetryReport,
-    WallpaperConfig, WallpaperStatus, read_payload, write_payload,
+    TelemetryReport, WallpaperConfig, WallpaperStatus, read_payload, write_payload,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Mutex;
@@ -29,7 +28,7 @@ const PING_TIMEOUT: Duration = Duration::from_millis(500);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Failures talking to `iris-daemon`. The UI receives the display text.
+/// Failures talking to `lumora-daemon`. The UI receives the display text.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     /// `connect` failed before a stream existed.
@@ -246,10 +245,7 @@ impl DaemonClient {
 
     /// Current daemon playlist state.
     pub async fn get_playlist(&self) -> Result<PlaylistStatus, ClientError> {
-        match self
-            .roundtrip(&IpcCall::GetPlaylist, CALL_TIMEOUT)
-            .await?
-        {
+        match self.roundtrip(&IpcCall::GetPlaylist, CALL_TIMEOUT).await? {
             ResponseBody::Playlist(status) => Ok(status),
             _ => Err(ClientError::Unexpected),
         }

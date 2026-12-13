@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
 import {
   autostartStatus,
@@ -405,6 +405,35 @@ export function SettingsPanel({
             checked={settings.audioReactive}
             onChange={(audioReactive) => patch({ audioReactive })}
           />
+          <Switch
+            label={t(settings.language, "settings.reactToMouse")}
+            description={t(settings.language, "settings.reactToMouseHint")}
+            checked={settings.reactToMouse}
+            onChange={(reactToMouse) => patch({ reactToMouse })}
+          />
+          <Switch
+            label={t(settings.language, "settings.tintWithWallpaper")}
+            description={t(settings.language, "settings.tintWithWallpaperHint")}
+            checked={settings.tintWithWallpaper}
+            onChange={(tintWithWallpaper) => patch({ tintWithWallpaper })}
+          />
+          <p className="pt-3 text-xs leading-relaxed text-muted-foreground">{t(settings.language, "settings.codecHint")}</p>
+          <div className="flex flex-wrap gap-2 pt-2">
+            <button
+              type="button"
+              className="capsule-button"
+              onClick={() => void openUrl("https://apps.microsoft.com/detail/9n4d0msmp0pt").catch(() => undefined)}
+            >
+              {t(settings.language, "settings.installVp9")}
+            </button>
+            <button
+              type="button"
+              className="capsule-button"
+              onClick={() => void openUrl("https://apps.microsoft.com/detail/9mvzqvxjbq9v").catch(() => undefined)}
+            >
+              {t(settings.language, "settings.installAv1")}
+            </button>
+          </div>
         </div>
       </section>
 

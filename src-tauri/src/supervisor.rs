@@ -1,4 +1,4 @@
-//! Start `iris-daemon` when the manager cannot reach its socket.
+//! Start `lumora-daemon` when the manager cannot reach its socket.
 //!
 //! The daemon is spawned with `kill_on_drop(false)` and its own process group,
 //! so closing the manager does not signal it. Quit Manager leaves it running.
@@ -24,10 +24,10 @@ pub enum SupervisorError {
     },
 }
 
-/// Ping the default socket. Spawn `iris-daemon` when the ping fails, then
+/// Ping the default socket. Spawn `lumora-daemon` when the ping fails, then
 /// retry with exponential backoff for up to three seconds.
 pub async fn ensure_running(client: &DaemonClient) -> Result<(), SupervisorError> {
-    ensure_with(client, spawn_iris_daemon).await
+    ensure_with(client, spawn_lumora_daemon).await
 }
 
 async fn ensure_with<F, Fut>(client: &DaemonClient, mut spawn: F) -> Result<(), SupervisorError>
@@ -49,7 +49,7 @@ where
     let mut delay = Duration::from_millis(100);
     let mut last_error = String::from("socket is not active");
     let mut spawned = false;
-    let mut spawn_result: Result<(), String> = Err(String::from("iris-daemon was not spawned"));
+    let mut spawn_result: Result<(), String> = Err(String::from("lumora-daemon was not spawned"));
     while started.elapsed() < BUDGET {
         match client.ping_exe().await {
             Ok((_protocol, exe)) if daemon_is_current(&exe) => return Ok(()),
@@ -77,27 +77,29 @@ where
     let socket = client.socket_path().display();
     let message = match spawn_result {
         Ok(()) => {
-            format!("iris-daemon did not open its socket {socket} within 3 seconds ({last_error})")
+            format!(
+                "lumora-daemon did not open its socket {socket} within 3 seconds ({last_error})"
+            )
         }
-        Err(err) => format!("iris-daemon is not available at {socket} ({last_error}). {err}"),
+        Err(err) => format!("lumora-daemon is not available at {socket} ({last_error}). {err}"),
     };
     Err(SupervisorError::Unavailable { message })
 }
 
-async fn spawn_iris_daemon() -> Result<(), String> {
+async fn spawn_lumora_daemon() -> Result<(), String> {
     // Sibling first, always. A daemon on PATH can be an older install
     // (for example a stale copy left in a dev folder), and starting it
     // would bring back the exact stale-daemon bug this fixes.
     if let Some(path) = sibling_daemon() {
         return try_spawn(Command::new(path))
-            .map_err(|err| format!("failed to spawn the iris-daemon next to this app: {err}"));
+            .map_err(|err| format!("failed to spawn the lumora-daemon next to this app: {err}"));
     }
-    match try_spawn(Command::new("iris-daemon")) {
+    match try_spawn(Command::new("lumora-daemon")) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(format!(
-            "iris-daemon was not found next to this app or on PATH ({err}). Build it with `cargo build -p iris-daemon` and place it next to the Iris executable."
+            "lumora-daemon was not found next to this app or on PATH ({err}). Build it with `cargo build -p lumora-daemon` and place it next to the Iris executable."
         )),
-        Err(err) => Err(format!("failed to spawn iris-daemon: {err}")),
+        Err(err) => Err(format!("failed to spawn lumora-daemon: {err}")),
     }
 }
 
@@ -118,8 +120,8 @@ fn try_spawn(mut command: Command) -> std::io::Result<()> {
     let mut child = command.spawn()?;
     tokio::spawn(async move {
         match child.wait().await {
-            Ok(status) => tracing::info!("iris-daemon exited: {status}"),
-            Err(err) => tracing::warn!("iris-daemon wait failed: {err}"),
+            Ok(status) => tracing::info!("lumora-daemon exited: {status}"),
+            Err(err) => tracing::warn!("lumora-daemon wait failed: {err}"),
         }
     });
     Ok(())
@@ -159,9 +161,9 @@ fn daemon_is_current_with(answering_exe: &str, sibling: Option<&std::path::Path>
 
 fn daemon_file_name() -> &'static str {
     if cfg!(windows) {
-        "iris-daemon.exe"
+        "lumora-daemon.exe"
     } else {
-        "iris-daemon"
+        "lumora-daemon"
     }
 }
 
@@ -222,19 +224,19 @@ mod tests {
 
     #[test]
     fn empty_exe_never_passes_when_a_sibling_exists() {
-        let sibling = PathBuf::from("C:/apps/iris/iris-daemon.exe");
+        let sibling = PathBuf::from("C:/apps/iris/lumora-daemon.exe");
         assert!(!daemon_is_current_with("", Some(&sibling)));
     }
 
     #[test]
     fn only_the_sibling_exe_passes() {
-        let sibling = PathBuf::from("C:/apps/iris/iris-daemon.exe");
+        let sibling = PathBuf::from("C:/apps/iris/lumora-daemon.exe");
         assert!(daemon_is_current_with(
             "c:/Apps/Iris/Iris-Daemon.EXE",
             Some(&sibling)
         ));
         assert!(!daemon_is_current_with(
-            "C:/Program Files/iris/iris-daemon.exe",
+            "C:/Program Files/iris/lumora-daemon.exe",
             Some(&sibling)
         ));
     }
@@ -242,7 +244,10 @@ mod tests {
     #[test]
     fn no_sibling_keeps_a_working_daemon() {
         assert!(daemon_is_current_with("", None));
-        assert!(daemon_is_current_with("C:/anywhere/iris-daemon.exe", None));
+        assert!(daemon_is_current_with(
+            "C:/anywhere/lumora-daemon.exe",
+            None
+        ));
     }
 
     #[cfg(unix)]
@@ -265,7 +270,7 @@ mod tests {
             let request = iris_core::IpcRequest::from_payload(&payload).expect("request");
             let response = IpcResponse::success(
                 request.id,
-                                ResponseBody::Pong {
+                ResponseBody::Pong {
                     protocol: PROTOCOL_VERSION,
                     exe: String::new(),
                 },

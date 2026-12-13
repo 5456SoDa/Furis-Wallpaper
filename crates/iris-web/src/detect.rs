@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::bridge::{general_block, user_properties};
 use crate::error::Error;
-use crate::protocol::{entry_url, AssetRoot};
+use crate::protocol::{entry_url, AssetRoot, VideoPageSettings};
 
 const MAX_PROJECT_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -25,6 +25,8 @@ pub struct WebProject {
     pub general: Value,
     /// Directory or package the protocol reads.
     pub root: Arc<AssetRoot>,
+    /// Generated-page playback settings, when this is a loose video file.
+    pub video: Option<VideoPageSettings>,
 }
 
 /// `Some` when `path` is a web project or a directory whose document is `index.html`.
@@ -48,6 +50,44 @@ pub fn detect(path: &Path) -> Result<Option<WebProject>, Error> {
     Ok(None)
 }
 
+/// A loose video file as a web project (generated page plays it in WebView2).
+/// Used only when the native decoder cannot open the file (VP9/AV1 on Windows).
+pub fn video_file_project(
+    path: &Path,
+    settings: Option<VideoPageSettings>,
+) -> Result<Option<WebProject>, Error> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return Err(Error::Io(format!("{}: {err}", path.display())))
+        }
+        Err(err) => return Err(Error::Io(format!("{}: {err}", path.display()))),
+    };
+    if !meta.file_type().is_file() {
+        return Ok(None);
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "webm" | "mkv" | "mp4" | "m4v" | "mov" | "avi") {
+        return Ok(None);
+    }
+    Ok(Some(WebProject {
+        entry_url: entry_url(Some("index.html")),
+        properties: serde_json::json!({}),
+        general: Value::Null,
+        root: Arc::new(AssetRoot::single_file(path)?),
+        video: Some(settings.unwrap_or(VideoPageSettings {
+            scale: "fill",
+            looping: true,
+            muted: true,
+            rate: 1.0,
+        })),
+    }))
+}
+
 fn detect_package(path: &Path) -> Result<Option<WebProject>, Error> {
     let package = Package::open(path)?;
     let Some(project) = Project::from_package(&package)? else {
@@ -60,6 +100,7 @@ fn detect_package(path: &Path) -> Result<Option<WebProject>, Error> {
         entry_url: entry_url(project.file.as_deref()),
         properties: user_properties(&project),
         general: general_block(&project),
+        video: None,
         root: Arc::new(AssetRoot::Archive(package)),
     }))
 }
@@ -83,6 +124,7 @@ fn detect_directory(dir: &Path) -> Result<Option<WebProject>, Error> {
             entry_url: entry_url(Some("index.html")),
             properties: serde_json::json!({}),
             general: Value::Null,
+            video: None,
             root: Arc::new(root),
         }));
     }
@@ -95,6 +137,7 @@ fn finish_dir(dir: &Path, project: &Project) -> Result<WebProject, Error> {
         entry_url: entry_url(project.file.as_deref()),
         properties: user_properties(project),
         general: general_block(project),
+        video: None,
         root: Arc::new(root),
     })
 }

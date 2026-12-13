@@ -77,6 +77,7 @@ pub(crate) fn video_project(
         properties: serde_json::json!({}),
         general: serde_json::Value::Null,
         root: Arc::new(root),
+        video: None,
     })
 }
 
@@ -300,7 +301,12 @@ pub(crate) fn gif_project(
     config: &WallpaperConfig,
 ) -> Result<iris_web::WebProject, Error> {
     let slot = sanitize_slot(slot_key);
-    stage_media(&slot, gif, "clip.gif", &gif_page(config.scale, page_cap(config)))?;
+    stage_media(
+        &slot,
+        gif,
+        "clip.gif",
+        &gif_page(config.scale, page_cap(config)),
+    )?;
     let directory = video_stage_dir().join(&slot);
     let root = iris_web::AssetRoot::directory(&directory)?;
     let port = video_port()?;
@@ -309,6 +315,7 @@ pub(crate) fn gif_project(
         properties: serde_json::json!({}),
         general: serde_json::Value::Null,
         root: Arc::new(root),
+        video: None,
     })
 }
 

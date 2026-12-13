@@ -33,6 +33,10 @@ export interface ManagerSettings {
   pauseOnFullscreen: boolean;
   pauseOnGame: boolean;
   audioReactive: boolean;
+  /** Let wallpapers react to the system mouse. */
+  reactToMouse: boolean;
+  /** Tint the window background with the wallpaper accent colour. */
+  tintWithWallpaper: boolean;
   favorites: SavedWallpaper[];
   recent: SavedWallpaper[];
   playlist: SavedWallpaper[];
@@ -137,7 +141,7 @@ export const defaultSettings: ManagerSettings = {
   muted: false,
   looping: true,
   rate: 1,
-  fpsCap: "",
+  fpsCap: "60",
   batteryFps: "15",
   renderScale: 1,
   batteryStatic: false,
@@ -145,6 +149,8 @@ export const defaultSettings: ManagerSettings = {
   pauseOnFullscreen: true,
   pauseOnGame: true,
   audioReactive: false,
+  reactToMouse: true,
+  tintWithWallpaper: false,
   favorites: [],
   recent: [],
   playlist: [],
@@ -214,6 +220,12 @@ export function loadSettings(): ManagerSettings {
     }
     if (typeof next.batteryStatic !== "boolean") {
       next.batteryStatic = false;
+    }
+    if (typeof next.reactToMouse !== "boolean") {
+      next.reactToMouse = true;
+    }
+    if (typeof next.tintWithWallpaper !== "boolean") {
+      next.tintWithWallpaper = false;
     }
     if (
       next.gpuPreference !== "auto" &&

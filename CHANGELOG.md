@@ -6,6 +6,43 @@ Lumora uses a two-part version: `0.1.x` is a patch line.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-13
+
+### Added
+
+- WebM, VP9 and AV1 video files that Windows Media Foundation cannot open
+  now play through WebView2: native decode failure falls back to a
+  generated page that seeks with proper byte ranges (206/416). When the
+  codec extension is missing, the wallpaper and Settings name the free
+  Microsoft VP9 Video Extensions
+  (<https://apps.microsoft.com/detail/9n4d0msmp0pt>) and AV1 Video
+  Extensions (<https://apps.microsoft.com/detail/9mvzqvxjbq9v>).
+- The installer now installs the Microsoft Edge WebView2 Runtime when it
+  is missing (`downloadBootstrapper`, silent); machines that already have
+  it skip the download.
+- On Windows the daemon reads the system cursor itself
+  (`GetCursorPos` + button state) and forwards movement and clicks to
+  wallpapers that opt in, without the manager window being open. The
+  "Let wallpapers react to the mouse" switch in Settings controls it.
+- Aurora design refresh: neutral colour tokens, Segoe UI Variable, Lucide
+  icons for the five main pages, and a "Tint the window with the
+  wallpaper colour" switch (UI only). Fresh installs default to a 60 fps
+  cap; closing the manager window now quits the manager (the wallpaper
+  keeps playing in the daemon).
+
+### Changed
+
+- The daemon binary is renamed `iris-daemon` -> `lumora-daemon`
+  everywhere (sidecar, autostart value still `LumoraDaemon`, systemd unit
+  `lumora-daemon.service`). `identifier` and the state folder
+  (`%LOCALAPPDATA%\iris`) are unchanged. Old `iris-daemon.exe` processes
+  are stopped on upgrade/uninstall so they never linger.
+- Daemon idle loop sleeps until the next frame (~500 ms idle, 16 ms only
+  while presenting) and the telemetry sampler runs every 1 s, so an idle
+  or still-image daemon stays well under 1% CPU. Playing video still
+  costs what decoding costs on the machine; see `docs/testing.md`.
+
+
 ## [0.1.4] - 2026-12-12
 
 ### Added

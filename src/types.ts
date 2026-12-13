@@ -47,6 +47,7 @@ export interface WallpaperConfig {
   scale: ScaleMode;
   pause_on_fullscreen: boolean;
   pause_on_game: boolean;
+  react_to_mouse?: boolean;
   battery_fps?: number | null;
   render_scale?: number;
   battery_static?: boolean;

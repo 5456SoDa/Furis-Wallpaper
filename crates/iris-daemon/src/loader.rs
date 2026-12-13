@@ -4,7 +4,7 @@
 //! `project.json` says `"type": "web"`, or a directory that is only an
 //! `index.html`, is opened as a [`iris_web::WebWallpaperInstance`].
 
-use iris_core::{RunState, WallpaperConfig, WallpaperSource};
+use iris_core::{RunState, ScaleMode, WallpaperConfig, WallpaperSource};
 use iris_scene::AudioFftData;
 use iris_telemetry::TelemetrySnapshot;
 
@@ -30,6 +30,55 @@ pub(crate) fn web_project(source: &WallpaperSource) -> Result<Option<iris_web::W
         _ => return Ok(None),
     };
     iris_web::detect(path).map_err(Error::from)
+}
+
+/// Loose video file as a generated WebView2 page, with this config's
+/// playback settings baked in. Used only when the native decoder cannot
+/// open the file (VP9/AV1 on Windows). `None` for non-video sources and
+/// for extensions the generated page cannot serve.
+pub(crate) fn video_fallback_project(
+    config: &WallpaperConfig,
+) -> Result<Option<iris_web::WebProject>, Error> {
+    let WallpaperSource::Video { path } = &config.source else {
+        return Ok(None);
+    };
+    let scale = match config.scale {
+        ScaleMode::Fill => "fill",
+        ScaleMode::Fit => "fit",
+        ScaleMode::Stretch => "stretch",
+        ScaleMode::Center => "center",
+    };
+    let settings = iris_web::VideoPageSettings {
+        scale,
+        looping: config.playback.looping,
+        muted: config.playback.muted,
+        rate: config.playback.rate,
+    };
+    iris_web::video_file_project(path, Some(settings)).map_err(Error::from)
+}
+
+/// The web project for a saved config, falling back to the video page for
+/// loose video files. Used by hotplug/reconnect, where `apply`'s
+/// native-decode attempt is not repeated.
+pub(crate) fn web_project_or_fallback(
+    config: &WallpaperConfig,
+) -> Result<Option<iris_web::WebProject>, Error> {
+    match web_project(&config.source)? {
+        Some(project) => Ok(Some(project)),
+        None => video_fallback_project(config),
+    }
+}
+
+/// Error shown when neither the native decoder nor WebView2 can play a
+/// video file. Names the free Microsoft Store extensions to install.
+pub(crate) fn codec_error(native: &Error, web: &Error) -> Error {
+    Error::Load(format!(
+        "This computer cannot play this video codec (VP9/AV1). \
+         Install the Microsoft VP9 Video Extensions ({}) or AV1 Video Extensions ({}) \
+         from the Microsoft Store, then try again. (Native: {native}; WebView2: {web})",
+        iris_web::VP9_CODEC_URL,
+        iris_web::AV1_CODEC_URL,
+    ))
 }
 
 /// Push the latest spectrum and telemetry while the slot is playing.
@@ -94,7 +143,14 @@ pub(crate) fn apply_policy(
     locked: bool,
     suspended: bool,
 ) {
-    let want = crate::policy::want_pause(daemon_fullscreen, daemon_game, &slot.config, fullscreen, locked, suspended);
+    let want = crate::policy::want_pause(
+        daemon_fullscreen,
+        daemon_game,
+        &slot.config,
+        fullscreen,
+        locked,
+        suspended,
+    );
     let playing = slot.state == RunState::Playing;
     match crate::policy::context_step(slot.user_paused, slot.auto_paused, playing, want) {
         crate::policy::ContextStep::Hold => {}

@@ -301,7 +301,13 @@ impl WallpaperSurface {
         };
         self.stage_yuv(y, mode, chroma_bytes.width, chroma_bytes.height, 1, 1, true)?;
         write_sampled(&self.queue, &self.plane_y, y, 1, &mut self.staging)?;
-        write_sampled(&self.queue, &self.plane_u, chroma_bytes, 2, &mut self.staging)?;
+        write_sampled(
+            &self.queue,
+            &self.plane_u,
+            chroma_bytes,
+            2,
+            &mut self.staging,
+        )?;
         Ok(())
     }
 
@@ -689,7 +695,14 @@ fn write_sampled(
     let stride = align_rows_into(staging, width_bytes, plane.height, plane.stride, plane.data)?;
     let stride = u32::try_from(stride)
         .map_err(|_| Error::Upload(format!("stride {stride} does not fit in u32")))?;
-    write_plane(queue, texture, plane.width.max(1), plane.height.max(1), stride, staging);
+    write_plane(
+        queue,
+        texture,
+        plane.width.max(1),
+        plane.height.max(1),
+        stride,
+        staging,
+    );
     Ok(())
 }
 

@@ -7,8 +7,6 @@
 
 #![allow(unsafe_code)]
 
-
-
 /// One Windows named-pipe instance waiting for the next client.
 ///
 /// Tokio's pipe server accepts a single connection. [`NamedPipeListener::accept`]

@@ -22,8 +22,8 @@ body:
     attributes:
       label: Surface
       options:
-        - iris-daemon (Linux)
-        - iris-daemon (Windows)
+        - lumora-daemon (Linux)
+        - lumora-daemon (Windows)
         - Manager UI
         - IPC / client
         - Still image or package

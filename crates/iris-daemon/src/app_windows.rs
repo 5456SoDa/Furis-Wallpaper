@@ -9,17 +9,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iris_backend_windows::{
-    enable_dpi_awareness, enumerate_monitors, pump_messages, DesktopWindow, DisplayMonitor,
-    Loopback, NamedPipeListener, PumpEvent,
+    cursor_state, enable_dpi_awareness, enumerate_monitors, pump_messages, DesktopWindow,
+    DisplayMonitor, Loopback, NamedPipeListener, PumpEvent,
 };
 use iris_core::ipc::IpcErrorBody;
 use iris_core::{
-    read_payload, write_bytes, FrameDecoder, IpcCall, IpcEndpoint, IpcRequest, IpcResponse,
-    playlist_next_index, MonitorInfo, MonitorTarget, PlaylistStatus, RequestId, ResponseBody,
-    RunState, ScaleMode, WallpaperConfig, WallpaperSource, WallpaperStatus, PROTOCOL_VERSION,
+    playlist_next_index, read_payload, write_bytes, FrameDecoder, IpcCall, IpcEndpoint, IpcRequest,
+    IpcResponse, MonitorInfo, MonitorTarget, PlaylistStatus, RequestId, ResponseBody, RunState,
+    ScaleMode, WallpaperConfig, WallpaperSource, WallpaperStatus, PROTOCOL_VERSION,
 };
 use iris_pkg::DecodedTexture;
-use iris_render::{DrawParams, RenderContext, SceneDraw, WallpaperSurface, YuvFrame, YuvMatrix, YuvPlane};
+use iris_render::{
+    DrawParams, RenderContext, SceneDraw, WallpaperSurface, YuvFrame, YuvMatrix, YuvPlane,
+};
 use iris_scene::{AudioEngine, ScenePackage, SceneRuntime};
 use iris_video::{GifPlayer, PlaybackOptions, VideoPlayer};
 use std::path::PathBuf;
@@ -148,6 +150,8 @@ struct App {
     /// Consecutive failed recreations. Backs the retry off so a monitor
     /// that keeps failing does not reload a 4K asset every second.
     missing_retries: u32,
+    /// Last cursor sample read by the daemon itself (screen coords + buttons).
+    mouse_last: Option<((i32, i32), [bool; 3])>,
 }
 
 struct PlaylistState {
@@ -226,8 +230,7 @@ async fn serve_async(
             Vec::new()
         }
     };
-    let mut listener =
-        NamedPipeListener::bind(&name).map_err(|err| Error::Io(err.to_string()))?;
+    let mut listener = NamedPipeListener::bind(&name).map_err(|err| Error::Io(err.to_string()))?;
     let (inbound_tx, mut inbound_rx) = mpsc::channel::<Pending>(32);
     let mut clients = Vec::new();
     let mut app = App {
@@ -249,6 +252,7 @@ async fn serve_async(
         lock_checked_at: Instant::now(),
         missing_checked_at: Instant::now(),
         missing_retries: 0,
+        mouse_last: None,
     };
     app.sync_outputs();
     tracing::info!("listening on {name}");
@@ -382,7 +386,10 @@ impl App {
         {
             Duration::ZERO
         } else {
-            Duration::from_millis(200)
+            // Idle: wake twice a second is enough to notice a display
+            // change or an Explorer restart (both also arrive as window
+            // messages), and keeps an empty daemon near zero CPU.
+            Duration::from_secs(2)
         }
     }
 
@@ -423,6 +430,48 @@ impl App {
         }
     }
 
+    /// Read the system cursor (only when some live slot opted in).
+    /// Cheap: one GetCursorPos + 3 key-state reads, and only on tick time.
+    fn poll_mouse(&mut self) {
+        let wanted = self
+            .slots
+            .values()
+            .any(|s| s.state == RunState::Playing && s.config.react_to_mouse)
+            || self
+                .webs
+                .values()
+                .any(|s| s.state == RunState::Playing && s.config.react_to_mouse);
+        if !wanted {
+            return;
+        }
+        if let Some(state) = cursor_state() {
+            self.mouse_last = Some(state);
+        }
+    }
+
+    /// Pointer in one monitor's local pixels, from the last cursor sample.
+    /// `None` output uses the manager-supplied pointer.
+    fn mouse_pointer_for(&self, device: Option<&str>) -> Option<[f32; 2]> {
+        let ((cx, cy), _) = self.mouse_last?;
+        let monitor = match device {
+            None => self
+                .monitors
+                .iter()
+                .find(|m| m.primary)
+                .or_else(|| self.monitors.first())?,
+            Some(name) => self.monitors.iter().find(|m| m.device_name == name)?,
+        };
+        // web slots don't use this; gpu slots check react flag in present caller
+        Some([(cx - monitor.x) as f32, (cy - monitor.y) as f32])
+    }
+
+    fn mouse_buttons_mask(&self) -> u16 {
+        match self.mouse_last {
+            Some((_, [l, r, m])) => (l as u16) | ((r as u16) << 1) | ((m as u16) << 2),
+            None => 0,
+        }
+    }
+
     fn tick(&mut self) {
         self.playlist_step();
         self.restore_step();
@@ -449,11 +498,28 @@ impl App {
             return;
         }
         self.apply_context();
-        let pointer = self.pointer;
+        self.poll_mouse();
+        let pointer = self.mouse_pointer_for(None).unwrap_or(self.pointer);
         let on_battery = self.telemetry.snapshot().on_battery;
         let telemetry = crate::policy::telemetry_frame(&self.telemetry);
+        // Precompute per-monitor pointers (borrow rules: no &self while
+        // slots are mutably borrowed). Only slots that opted in react.
+        let per_slot: HashMap<String, [f32; 2]> = self
+            .slots
+            .iter()
+            .filter(|(_, s)| s.config.react_to_mouse)
+            .filter_map(|(name, _)| {
+                self.mouse_pointer_for(Some(name))
+                    .map(|p| (name.clone(), p))
+            })
+            .collect();
         for slot in self.slots.values_mut() {
-            present(slot, pointer, on_battery, telemetry);
+            let p = if slot.config.react_to_mouse {
+                per_slot.get(&slot.device_name).copied().unwrap_or(pointer)
+            } else {
+                pointer
+            };
+            present(slot, p, on_battery, telemetry);
         }
         self.pump_webs();
     }
@@ -582,7 +648,14 @@ impl App {
             let Some(slot) = self.slots.get_mut(&name) else {
                 continue;
             };
-            let want = crate::policy::want_pause(daemon_fullscreen, daemon_game, &slot.config, covered, locked, suspended);
+            let want = crate::policy::want_pause(
+                daemon_fullscreen,
+                daemon_game,
+                &slot.config,
+                covered,
+                locked,
+                suspended,
+            );
             let playing = slot.state == RunState::Playing;
             match crate::policy::context_step(slot.user_paused, slot.auto_paused, playing, want) {
                 crate::policy::ContextStep::Hold => {}
@@ -615,7 +688,14 @@ impl App {
         for name in names {
             let covered = self.output_covered(&name, locked);
             if let Some(slot) = self.webs.get_mut(&name) {
-                crate::loader::apply_policy(slot, covered, daemon_fullscreen, daemon_game, locked, suspended);
+                crate::loader::apply_policy(
+                    slot,
+                    covered,
+                    daemon_fullscreen,
+                    daemon_game,
+                    locked,
+                    suspended,
+                );
             }
         }
     }
@@ -646,10 +726,9 @@ impl App {
                     .and_then(|index| state.items.get(index))
                     .map(|config| config.id.clone()),
                 next_in_secs: match (state.enabled, state.next_due) {
-                    (true, Some(due)) => Some(
-                        due.saturating_duration_since(Instant::now())
-                            .as_secs(),
-                    ),
+                    (true, Some(due)) => {
+                        Some(due.saturating_duration_since(Instant::now()).as_secs())
+                    }
                     _ => None,
                 },
                 interval_secs: state.interval_secs,
@@ -735,7 +814,23 @@ impl App {
         }
         let audio = iris_scene::AudioEngine::shared().snapshot();
         let telemetry = self.telemetry.snapshot();
+        let mask = self.mouse_buttons_mask();
+        // local pointer per web slot
+        let locals: HashMap<String, [f32; 2]> = self
+            .webs
+            .iter()
+            .filter(|(_, s)| s.config.react_to_mouse)
+            .filter_map(|(name, _)| {
+                self.mouse_pointer_for(Some(name))
+                    .map(|p| (name.clone(), p))
+            })
+            .collect();
         for slot in self.webs.values_mut() {
+            if slot.config.react_to_mouse {
+                if let Some([x, y]) = locals.get(&slot.connector) {
+                    slot.instance.push_pointer_state(*x, *y, mask);
+                }
+            }
             crate::loader::drive(slot, &audio, &telemetry);
         }
     }
@@ -821,8 +916,23 @@ impl App {
         let asset = match load_asset(&config) {
             Ok(asset) => asset,
             Err(err) => {
-                tracing::warn!("hotplug reload: {err}");
-                return;
+                // The saved wallpaper may be a VP9/AV1 file that was
+                // playing through WebView2; reload it the same way.
+                match crate::loader::video_fallback_project(&config) {
+                    Ok(Some(_project)) => {
+                        tracing::info!(
+                            "hotplug reload: native decode failed ({err}); via WebView2"
+                        );
+                        self.web_broadcast = Some(config.clone());
+                        self.broadcast = None;
+                        self.hotplug_web(&config);
+                        return;
+                    }
+                    _ => {
+                        tracing::warn!("hotplug reload: {err}");
+                        return;
+                    }
+                }
             }
         };
         let fresh: Vec<DisplayMonitor> = self
@@ -971,7 +1081,30 @@ impl App {
             return Ok(result);
         }
         let fit = map_fit(config.scale);
-        let asset = load_asset(&config)?;
+        let asset = match load_asset(&config) {
+            Ok(a) => a,
+            Err(err) => {
+                // VP9/AV1 (and other containers Media Foundation cannot open)
+                // fall back to WebView2 playing the file in a generated page.
+                match crate::loader::video_fallback_project(&config) {
+                    Ok(Some(project)) => {
+                        tracing::info!("native decode failed ({err}); playing via WebView2");
+                        match self.apply_web(config.clone(), project) {
+                            Ok(ok) => {
+                                if let Err(e) = save_active(&config) {
+                                    tracing::warn!("save wallpaper: {e}");
+                                }
+                                return Ok(ok);
+                            }
+                            Err(web_err) => {
+                                return Err(crate::loader::codec_error(&err, &web_err));
+                            }
+                        }
+                    }
+                    _ => return Err(err),
+                }
+            }
+        };
         if matches!(config.target, MonitorTarget::All) {
             self.web_broadcast = None;
             self.webs.clear();
@@ -1095,7 +1228,7 @@ impl App {
     }
 
     fn hotplug_web(&mut self, config: &WallpaperConfig) {
-        let project = match crate::loader::web_project(&config.source) {
+        let project = match crate::loader::web_project_or_fallback(config) {
             Ok(Some(project)) => project,
             Ok(None) => {
                 tracing::warn!("hotplug web source is no longer a web wallpaper");
@@ -1423,7 +1556,9 @@ fn present(
         return;
     }
     if matches!(slot.asset, Asset::Gif(_)) && !slot.dirty {
-        let since = slot.media_origin.map_or(f64::INFINITY, |origin| origin.elapsed().as_secs_f64());
+        let since = slot
+            .media_origin
+            .map_or(f64::INFINITY, |origin| origin.elapsed().as_secs_f64());
         if since < 0.05 {
             return;
         }
@@ -1588,7 +1723,7 @@ fn playback_of(config: &WallpaperConfig) -> PlaybackOptions {
 
 fn render_size(config: &WallpaperConfig, monitor: &DisplayMonitor) -> (u32, u32) {
     let scale = config.render_scale.clamp(0.5, 1.0);
-            (
+    (
         ((monitor.width_px as f32 * scale).max(1.0)) as u32,
         ((monitor.height_px as f32 * scale).max(1.0)) as u32,
     )
@@ -1642,9 +1777,7 @@ fn load_asset(config: &WallpaperConfig) -> Result<Asset, Error> {
 
 fn clone_asset(asset: &Asset) -> Asset {
     match asset {
-        Asset::Still(texture) => {
-            Asset::Still(Arc::clone(texture))
-        }
+        Asset::Still(texture) => Asset::Still(Arc::clone(texture)),
         Asset::Scene(scene) => {
             let package = Arc::clone(&scene.package);
             Asset::Scene(SceneAsset {

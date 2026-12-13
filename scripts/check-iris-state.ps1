@@ -83,7 +83,7 @@ if ($installLocations.Count -eq 0) {
     }
 }
 
-foreach ($exeName in @("lumora.exe", "iris.exe", "iris-daemon.exe")) {
+foreach ($exeName in @("lumora.exe", "iris.exe", "lumora-daemon.exe", "iris-daemon.exe")) {
     $found = $false
     foreach ($loc in $installLocations) {
         if (Test-Path (Join-Path $loc $exeName)) { $found = $true; break }
@@ -174,11 +174,11 @@ foreach ($pair in @(@("state-dir", $stateDir), @("video-cache-dir", $videoDir)))
 }
 
 # --- 6. Running processes (info only) -----------------------------------------
-$daemon = Get-Process -Name "iris-daemon" -ErrorAction SilentlyContinue
+$daemon = Get-Process -Name "lumora-daemon","iris-daemon" -ErrorAction SilentlyContinue
 if ($daemon) {
     Add-Check "daemon-running" "PASS" "pid $($daemon.Id -join ',')"
 } else {
-    Add-Check "daemon-running" "WARN" "iris-daemon is not running right now"
+    Add-Check "daemon-running" "WARN" "lumora-daemon is not running right now"
 }
 
 # --- 7. Bundled license files ----------------------------------------------

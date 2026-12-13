@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { AppWindow, FolderDown, Images, ListMusic, Settings2 } from "lucide-react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import type { ThemeMode } from "../settings";
 import type { PageId } from "../types";
@@ -7,14 +8,9 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconClose,
-  IconDisplay,
   IconKeyboard,
-  IconLibrary,
-  IconLink,
   IconMoon,
-  IconPlaylist,
   IconRefresh,
-  IconSliders,
   IconSun,
 } from "./ui/Icons";
 
@@ -45,15 +41,15 @@ interface NavGroup {
 function pageIcon(id: PageId) {
   switch (id) {
     case "library":
-      return <IconLibrary size={17} />;
+      return <Images size={17} />;
     case "displays":
-      return <IconDisplay size={17} />;
+      return <AppWindow size={17} />;
     case "playlist":
-      return <IconPlaylist size={17} />;
+      return <ListMusic size={17} />;
     case "import":
-      return <IconLink size={17} />;
+      return <FolderDown size={17} />;
     case "settings":
-      return <IconSliders size={17} />;
+      return <Settings2 size={17} />;
   }
 }
 

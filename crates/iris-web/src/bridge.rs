@@ -57,6 +57,29 @@ pub fn properties_script(properties: &Value, general: &Value) -> Option<String> 
     ))
 }
 
+/// Synthetic pointer event with button state (bitmask for `buttons`).
+/// Dispatches pointermove, and pointerdown/up/move as the state changes is
+/// handled by the caller through [`pointer_button_script`].
+pub fn pointer_script_buttons(x: f32, y: f32, buttons: u16) -> Option<String> {
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let x = x.clamp(-1.0e6, 1.0e6);
+    let y = y.clamp(-1.0e6, 1.0e6);
+    Some(format!("(function(){{var x={x:.4};var y={y:.4};var b={buttons};var target=document.body||document.documentElement;if(!target||typeof PointerEvent!==\"function\"){{return;}}var ev=new PointerEvent(\"pointermove\",{{clientX:x,clientY:y,bubbles:true,cancelable:true,pointerId:1,pointerType:\"mouse\",buttons:b}});target.dispatchEvent(ev);var mev=new MouseEvent(\"mousemove\",{{clientX:x,clientY:y,bubbles:true,cancelable:true,buttons:b}});target.dispatchEvent(mev);if(window.iris){{window.iris.pointer={{x:x,y:y,buttons:b}};}}}})();"))
+}
+
+pub fn pointer_button_script(x: f32, y: f32, button: u16, down: bool) -> Option<String> {
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let x = x.clamp(-1.0e6, 1.0e6);
+    let y = y.clamp(-1.0e6, 1.0e6);
+    let kind = if down { "pointerdown" } else { "pointerup" };
+    let mkind = if down { "mousedown" } else { "mouseup" };
+    Some(format!("(function(){{var x={x:.4};var y={y:.4};var target=document.body||document.documentElement;if(!target){{return;}}if(typeof PointerEvent===\"function\"){{target.dispatchEvent(new PointerEvent(\"{kind}\",{{clientX:x,clientY:y,bubbles:true,cancelable:true,pointerId:1,pointerType:\"mouse\",button:{button}}}));}}target.dispatchEvent(new MouseEvent(\"{mkind}\",{{clientX:x,clientY:y,bubbles:true,cancelable:true,button:{button}}}));}})();"))
+}
+
 /// Synthetic `pointermove`. `None` when a coordinate is non-finite.
 pub fn pointer_script(x: f32, y: f32) -> Option<String> {
     if !x.is_finite() || !y.is_finite() {
@@ -82,6 +105,20 @@ pub fn visibility_script(hidden: bool) -> String {
     };
     format!(
         "(function(){{var hidden={flag};try{{document.hidden=hidden;}}catch(e){{}}try{{Object.defineProperty(document,\"hidden\",{{configurable:true,get:function(){{return hidden;}}}});}}catch(e){{}}try{{Object.defineProperty(document,\"visibilityState\",{{configurable:true,get:function(){{return \"{state}\";}}}});}}catch(e){{}}try{{document.dispatchEvent(new Event(\"visibilitychange\"));}}catch(e){{}}if(window.iris){{window.iris.paused=hidden;}}{resume}}})();"
+    )
+}
+
+/// One-shot push of the generated single-video page settings
+/// (`window.__lumoraVideo`), run before the page script so the driver
+/// reads scale/loop/mute/rate before it plays. The FPS cap arrives
+/// separately through [`fps_cap_script`].
+pub fn video_page_script(settings: &crate::protocol::VideoPageSettings) -> String {
+    let scale = settings.scale;
+    let looping = settings.looping;
+    let muted = settings.muted;
+    let rate = settings.rate;
+    format!(
+        "(function(){{window.__lumoraVideo={{scale:\"{scale}\",loop:{looping},muted:{muted},rate:{rate}}};}})();"
     )
 }
 

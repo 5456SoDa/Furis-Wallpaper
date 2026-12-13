@@ -167,7 +167,7 @@ jobs:
           if-no-files-found: error
           path: |
             target/release/lumora
-            target/release/iris-daemon
+            target/release/lumora-daemon
             target/release/bundle/deb/*.deb
 
   windows:
@@ -202,7 +202,7 @@ jobs:
           if-no-files-found: error
           path: |
             target/release/lumora.exe
-            target/release/iris-daemon.exe
+            target/release/lumora-daemon.exe
             target/release/bundle/nsis/*.exe
 
   release:

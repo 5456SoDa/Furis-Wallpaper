@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use iris_core::{
-    MonitorInfo, MonitorTarget, PlaylistStatus, TelemetryReport, WallpaperConfig,
-    WallpaperSource, WallpaperStatus,
+    MonitorInfo, MonitorTarget, PlaylistStatus, TelemetryReport, WallpaperConfig, WallpaperSource,
+    WallpaperStatus,
 };
 use iris_pkg::{ImageKind, MipContent, Package, Project, Scene, Texture};
 use serde::Serialize;
@@ -312,7 +312,7 @@ pub async fn ensure_daemon(client: State<'_, DaemonClient>) -> Result<(), String
         .map_err(|err| err.to_string())
 }
 
-/// Ask a running `iris-daemon` instance to shut down cleanly.
+/// Ask a running `lumora-daemon` instance to shut down cleanly.
 #[tauri::command]
 pub async fn shutdown_daemon(client: State<'_, DaemonClient>) -> Result<(), String> {
     owned(&client)
@@ -833,11 +833,11 @@ fn daemon_beside_manager() -> Result<PathBuf, String> {
     let dir = exe
         .parent()
         .ok_or_else(|| format!("{} has no parent directory", exe.display()))?;
-    let path = dir.join("iris-daemon.exe");
+    let path = dir.join("lumora-daemon.exe");
     if path.is_file() {
         Ok(path)
     } else {
-        Err(format!("iris-daemon is not next to {}", exe.display()))
+        Err(format!("lumora-daemon is not next to {}", exe.display()))
     }
 }
 
@@ -875,7 +875,7 @@ fn autostart_command_named(value_name: &str) -> Option<String> {
     let text = String::from_utf8_lossy(&output.stdout);
     for line in text.lines() {
         let mut parts = line.split_whitespace();
-        // Lines look like:    LumoraDaemon REG_SZ    "C:\\path\\iris-daemon.exe"
+        // Lines look like:    LumoraDaemon REG_SZ    "C:\\path\\lumora-daemon.exe"
         let _name = parts.next()?;
         let kind = parts.next()?;
         if !kind.eq_ignore_ascii_case("REG_SZ") {

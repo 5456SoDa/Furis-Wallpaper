@@ -160,6 +160,15 @@ mod platform {
         let root = Arc::clone(&project.root);
         let entry = project.entry_url.clone();
         let init = crate::bridge::properties_script(&project.properties, &project.general);
+        let init = match (&init, &project.video) {
+            (Some(a), Some(v)) => Some(format!(
+                "{a}
+{}",
+                crate::bridge::video_page_script(v)
+            )),
+            (None, Some(v)) => Some(crate::bridge::video_page_script(v)),
+            (a, None) => a.clone(),
+        };
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let builder = webview_builder(&mut context, root, &entry, init.clone(), bounds)?;
             use wry::WebViewBuilderExtUnix;
@@ -330,6 +339,15 @@ mod platform {
         let root = Arc::clone(&project.root);
         let entry = project.entry_url.clone();
         let init = crate::bridge::properties_script(&project.properties, &project.general);
+        let init = match (&init, &project.video) {
+            (Some(a), Some(v)) => Some(format!(
+                "{a}
+{}",
+                crate::bridge::video_page_script(v)
+            )),
+            (None, Some(v)) => Some(crate::bridge::video_page_script(v)),
+            (a, None) => a.clone(),
+        };
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut builder = webview_builder(&mut context, root, &entry, init.clone(), bounds)?;
             use wry::WebViewBuilderExtWindows;
@@ -454,7 +472,14 @@ fn webview_builder<'a>(
     let mut builder = wry::WebViewBuilder::new_with_web_context(context)
         .with_initialization_script(crate::SHIM)
         .with_custom_protocol(SCHEME.to_owned(), move |_id, request| {
-            root.respond(&request.uri().to_string())
+            // Media elements ask for byte ranges when they seek; pass the
+            // header through so the single-video page can serve 206 slices.
+            let range = request
+                .headers()
+                .get(http::header::RANGE)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            root.respond_with_range(&request.uri().to_string(), range.as_deref())
         })
         .with_navigation_handler(|url: String| is_wallpaper_url(&url))
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)

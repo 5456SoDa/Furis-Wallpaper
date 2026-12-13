@@ -298,6 +298,28 @@ impl HasWindowHandle for NativeWindow {
     }
 }
 
+/// Current cursor position in virtual-screen pixels, plus left/right/middle
+/// button state. One `GetCursorPos` call; safe from any thread.
+#[allow(unsafe_code)]
+pub fn cursor_state() -> Option<((i32, i32), [bool; 3])> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut point = POINT::default();
+    // SAFETY: `point` is a local that outlives the call; GetCursorPos writes it.
+    if unsafe { GetCursorPos(&mut point) }.is_err() {
+        return None;
+    }
+    let mut buttons = [false; 3];
+    for (i, vk) in [0x01i32, 0x02, 0x04].iter().enumerate() {
+        // SAFETY: GetAsyncKeyState takes a virtual-key code and writes nothing
+        // through a pointer; a negative/high-bit result means the key is down.
+        let state = unsafe { GetAsyncKeyState(*vk) };
+        buttons[i] = state < 0;
+    }
+    Some(((point.x, point.y), buttons))
+}
+
 /// Drain the thread queue. Call this on the thread that created the windows.
 #[allow(unsafe_code)]
 pub fn pump_messages() -> PumpEvent {

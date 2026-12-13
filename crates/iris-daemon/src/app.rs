@@ -140,7 +140,7 @@ struct App {
     web_timer: bool,
     /// Still image shown through the desktop background when layer-shell is absent.
     desktop: Option<crate::desktop_bg::DesktopBackground>,
-    /// The `iris-daemon` binary sets this. Library tests leave it off.
+    /// The `lumora-daemon` binary sets this. Library tests leave it off.
     restore_wallpaper: bool,
     restored: bool,
 }
@@ -698,9 +698,7 @@ impl App {
             ))),
             // Playlist rotation lives in the Windows daemon. Linux keeps the
             // wire contract: report an empty, disabled list.
-            IpcCall::SetPlaylist { .. }
-            | IpcCall::AdvancePlaylist
-            | IpcCall::GetPlaylist => {
+            IpcCall::SetPlaylist { .. } | IpcCall::AdvancePlaylist | IpcCall::GetPlaylist => {
                 Ok(ResponseBody::Playlist(PlaylistStatus::empty()))
             }
             _ => Err(Error::Unsupported("unsupported ipc call".to_owned())),
@@ -2049,7 +2047,14 @@ impl App {
         let daemon_game = self.pause_on_game;
         let mut resume = Vec::new();
         for slot in self.slots.values_mut() {
-            let want = crate::policy::want_pause(daemon_fullscreen, daemon_game, &slot.config, fullscreen, false, false);
+            let want = crate::policy::want_pause(
+                daemon_fullscreen,
+                daemon_game,
+                &slot.config,
+                fullscreen,
+                false,
+                false,
+            );
             let playing = slot.state == RunState::Playing;
             match crate::policy::context_step(slot.user_paused, slot.auto_paused, playing, want) {
                 crate::policy::ContextStep::Hold => {}
@@ -2086,12 +2091,19 @@ impl App {
             // Linux has no lock/suspend probe in the daemon yet, so the
             // hard pause stays off here. Wayland compositors stop sending
             // frame callbacks while suspended anyway.
-            crate::loader::apply_policy(slot, fullscreen, daemon_fullscreen, daemon_game, false, false);
+            crate::loader::apply_policy(
+                slot,
+                fullscreen,
+                daemon_fullscreen,
+                daemon_game,
+                false,
+                false,
+            );
         }
     }
 
     fn hotplug_web(&mut self, snapshot: &OutputSnapshot, config: &WallpaperConfig) {
-        let project = match crate::loader::web_project(&config.source) {
+        let project = match crate::loader::web_project_or_fallback(config) {
             Ok(Some(project)) => project,
             Ok(None) => {
                 tracing::warn!(
@@ -2121,10 +2133,10 @@ impl App {
     }
 
     fn arm_policy_timer(&mut self) {
-        let timer = Timer::from_duration(Duration::from_millis(500));
+        let timer = Timer::from_duration(Duration::from_secs(1));
         if let Err(err) = self.handle.insert_source(timer, |_instant, _meta, app| {
             app.apply_context();
-            TimeoutAction::ToDuration(Duration::from_millis(500))
+            TimeoutAction::ToDuration(Duration::from_secs(1))
         }) {
             tracing::error!("arm context timer: {}", err.error);
         }

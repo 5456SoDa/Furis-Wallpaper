@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Sample iris-daemon memory over a long run to spot a leak.
+  Sample lumora-daemon memory over a long run to spot a leak.
 
 .DESCRIPTION
   Appends one row per sample to a CSV: timestamp, pid, working set MB,
@@ -26,9 +26,9 @@ if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path
 if (-not (Test-Path $Out)) {
     "timestamp,pid,working_set_mb,private_mb,handles,threads" | Set-Content -Path $Out -Encoding UTF8
 }
-Write-Host "Watching iris-daemon every ${EverySeconds}s -> $Out (Ctrl+C to stop)"
+Write-Host "Watching lumora-daemon every ${EverySeconds}s -> $Out (Ctrl+C to stop)"
 while ($true) {
-    foreach ($p in Get-Process -Name "iris-daemon" -ErrorAction SilentlyContinue) {
+    foreach ($p in Get-Process -Name "lumora-daemon" -ErrorAction SilentlyContinue) {
         $ws = [math]::Round($p.WorkingSet64 / 1MB, 2)
         $priv = [math]::Round($p.PrivateMemorySize64 / 1MB, 2)
         $row = "{0},{1},{2},{3},{4},{5}" -f (Get-Date).ToString("s"), $p.Id, $ws, $priv, $p.Handles, (Get-Process -Id $p.Id -ErrorAction SilentlyContinue).Threads.Count

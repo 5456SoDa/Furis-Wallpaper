@@ -19,19 +19,19 @@ use std::time::{Duration, Instant};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
-    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ,
-    D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Media::MediaFoundation::{
-    IMFAttributes, IMFDXGIBuffer, IMFMediaBuffer, IMFMediaType, IMFSample,
-    IMFSourceReader, MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateMediaType,
-    MFCreateSourceReaderFromURL, MFMediaType_Video, MFStartup, MF_MT_DEFAULT_STRIDE,
-    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_YUV_MATRIX,
-    MF_PD_DURATION, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_DISABLE_DXVA,
-    MF_SOURCE_READER_D3D_MANAGER, MF_SOURCE_READER_MEDIASOURCE,
-    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
-    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_VERSION, MFVideoFormat_NV12,
+    IMFAttributes, IMFDXGIBuffer, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSourceReader,
+    MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateMediaType, MFCreateSourceReaderFromURL,
+    MFMediaType_Video, MFStartup, MFVideoFormat_NV12, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
+    MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_YUV_MATRIX, MF_PD_DURATION,
+    MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
+    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_SOURCE_READER_D3D_MANAGER,
+    MF_SOURCE_READER_DISABLE_DXVA, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+    MF_SOURCE_READER_MEDIASOURCE, MF_VERSION,
 };
 
 use crate::error::Error;
@@ -134,13 +134,13 @@ pub struct VideoPlayer {
 
 impl VideoPlayer {
     pub fn open(path: &Path, options: PlaybackOptions) -> Result<Self, Error> {
-        let meta = std::fs::symlink_metadata(path)
-            .map_err(|err| Error::open(path, err.to_string()))?;
+        let meta =
+            std::fs::symlink_metadata(path).map_err(|err| Error::open(path, err.to_string()))?;
         if !meta.file_type().is_file() {
             return Err(Error::open(path, "not a regular file"));
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(            State {
+            state: Mutex::new(State {
                 queue: VecDeque::new(),
                 paused: false,
                 stop: false,
@@ -413,7 +413,6 @@ fn open_reader(attrs: &IMFAttributes, path: &Path) -> Result<IMFSourceReader, St
     }
 }
 
-
 /// D3D11 device + DXGI manager handed to the Source Reader. Without a
 /// manager the reader cannot pick a hardware MFT, so it silently uses
 /// the software decoder.
@@ -452,7 +451,8 @@ impl HwDevice {
             .ok()?;
             let device = device?;
             let mut token: u32 = 0;
-            let mut mgr: Option<windows::Win32::Media::MediaFoundation::IMFDXGIDeviceManager> = None;
+            let mut mgr: Option<windows::Win32::Media::MediaFoundation::IMFDXGIDeviceManager> =
+                None;
             MFCreateDXGIDeviceManager(&mut token, &mut mgr).ok()?;
             let manager = mgr?;
             manager.ResetDevice(&device, token).ok()?;
@@ -467,8 +467,7 @@ impl HwDevice {
 
     fn attrs(&self) -> Result<Option<IMFAttributes>, String> {
         let mut attrs: Option<IMFAttributes> = None;
-        unsafe { MFCreateAttributes(&mut attrs, 4) }
-            .map_err(|err| format!("attributes: {err}"))?;
+        unsafe { MFCreateAttributes(&mut attrs, 4) }.map_err(|err| format!("attributes: {err}"))?;
         let Some(attrs) = attrs else { return Ok(None) };
         let _ = unsafe { attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1) };
         let _ = unsafe { attrs.SetUINT32(&MF_SOURCE_READER_DISABLE_DXVA, 0) };
@@ -514,7 +513,9 @@ impl HwDevice {
                 sdesc.SampleDesc.Count = 1;
                 sdesc.SampleDesc.Quality = 0;
                 let mut created: Option<ID3D11Texture2D> = None;
-                self.device.CreateTexture2D(&sdesc, None, Some(&mut created)).ok()?;
+                self.device
+                    .CreateTexture2D(&sdesc, None, Some(&mut created))
+                    .ok()?;
                 *guard = created;
             }
             let staging = guard.as_ref()?;
@@ -522,12 +523,17 @@ impl HwDevice {
             if sub >= desc.ArraySize.max(1) {
                 return None;
             }
-            self.context.CopySubresourceRegion(staging, 0, 0, 0, 0, &tex, sub, None);
+            self.context
+                .CopySubresourceRegion(staging, 0, 0, 0, 0, &tex, sub, None);
             // Plain blocking Map waits for the copy. No Flush and no
             // event query here: both fault in this driver during open.
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            self.context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).ok()?;
-            let pitch = (mapped.RowPitch as usize).max(width as usize).max(stride as usize);
+            self.context
+                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .ok()?;
+            let pitch = (mapped.RowPitch as usize)
+                .max(width as usize)
+                .max(stride as usize);
             // DepthPitch here is the Y plane size (pitch*height) on this
             // driver, so the full NV12 mapping is 1.5x Y for even heights.
             // Never read past the mapping: available is the smaller of the
@@ -545,7 +551,14 @@ impl HwDevice {
             let copied = if mapped.pData.is_null() {
                 Err("null mapped data".to_string())
             } else {
-                copy_nv12(mapped.pData as *const u8, total, width, height, pitch as u32, matrix)
+                copy_nv12(
+                    mapped.pData as *const u8,
+                    total,
+                    width,
+                    height,
+                    pitch as u32,
+                    matrix,
+                )
             };
             self.context.Unmap(staging, 0);
             copied.ok()
@@ -563,12 +576,16 @@ fn sw_attrs() -> Result<Option<IMFAttributes>, String> {
     Ok(attrs)
 }
 
-fn open_reader_opt(attrs: &Result<Option<IMFAttributes>, String>, path: &Path) -> Result<IMFSourceReader, String> {
+fn open_reader_opt(
+    attrs: &Result<Option<IMFAttributes>, String>,
+    path: &Path,
+) -> Result<IMFSourceReader, String> {
     let attrs = attrs.as_ref().map_err(|e| e.clone())?;
-    let attrs = attrs.as_ref().ok_or_else(|| "attributes missing".to_string())?;
+    let attrs = attrs
+        .as_ref()
+        .ok_or_else(|| "attributes missing".to_string())?;
     open_reader(attrs, path)
 }
-
 
 /// True when the D3D11 default adapter (what `try_new` uses) is AMD.
 fn default_adapter_is_amd() -> bool {
@@ -581,7 +598,10 @@ fn default_adapter_is_amd() -> bool {
         let Ok(adapter) = factory.EnumAdapters(0) else {
             return false;
         };
-        adapter.GetDesc().map(|d| d.VendorId == 0x1002).unwrap_or(false)
+        adapter
+            .GetDesc()
+            .map(|d| d.VendorId == 0x1002)
+            .unwrap_or(false)
     }
 }
 
@@ -880,7 +900,9 @@ mod tests {
 
     #[test]
     fn wide_url_drops_the_extended_length_prefix() {
-        let text = wide(Path::new(r"\\?\C:\Users\me\Pictures\live wallpaper\clip.mp4"));
+        let text = wide(Path::new(
+            r"\\?\C:\Users\me\Pictures\live wallpaper\clip.mp4",
+        ));
         let decoded = String::from_utf16_lossy(&text[..text.len() - 1]);
         assert_eq!(
             decoded,
@@ -892,6 +914,9 @@ mod tests {
     fn wide_url_keeps_unc_shares_and_encodes_non_ascii() {
         let text = wide(Path::new(r"\\?\UNC\server\share\ไฟล์.mp4"));
         let decoded = String::from_utf16_lossy(&text[..text.len() - 1]);
-        assert_eq!(decoded, "file://server/share/%E0%B9%84%E0%B8%9F%E0%B8%A5%E0%B9%8C.mp4");
+        assert_eq!(
+            decoded,
+            "file://server/share/%E0%B9%84%E0%B8%9F%E0%B8%A5%E0%B9%8C.mp4"
+        );
     }
 }

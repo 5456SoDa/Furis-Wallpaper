@@ -1,4 +1,4 @@
-//! Shared contract between the Iris manager and `iris-daemon`.
+//! Shared contract between the Iris manager and `lumora-daemon`.
 //!
 //! This crate owns the JSON-RPC messages, the daemon configuration schema,
 //! process logging, and the async length-prefixed frame helpers. The Linux
@@ -19,15 +19,14 @@ pub mod transport;
 pub use config::{named_pipe_path, DaemonConfig, IpcEndpoint, LogConfig};
 pub use error::Error;
 pub use ipc::{
-    FrameDecoder, GpuPreference, IpcCall, IpcErrorBody, IpcRequest, IpcResponse, MonitorInfo,
-    playlist_next_index, MonitorTarget, Playback, PlaylistStatus, RequestId, ResponseBody,
-    RunState, ScaleMode, TelemetryReport,
-    WallpaperConfig, WallpaperSource, WallpaperStatus, JSONRPC_VERSION, MAX_FRAME_BYTES,
-    PROTOCOL_VERSION,
+    playlist_next_index, FrameDecoder, GpuPreference, IpcCall, IpcErrorBody, IpcRequest,
+    IpcResponse, MonitorInfo, MonitorTarget, Playback, PlaylistStatus, RequestId, ResponseBody,
+    RunState, ScaleMode, TelemetryReport, WallpaperConfig, WallpaperSource, WallpaperStatus,
+    JSONRPC_VERSION, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
+#[cfg(windows)]
+pub use iris_backend_windows::NamedPipeListener;
 pub use logging::{init as init_logging, log_dir, log_file};
 #[cfg(unix)]
 pub use transport::bind_unix;
-#[cfg(windows)]
-pub use iris_backend_windows::NamedPipeListener;
 pub use transport::{read_payload, write_bytes, write_payload};

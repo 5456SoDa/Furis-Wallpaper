@@ -3,8 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    if let Err(err) = iris_daemon::run() {
-        eprintln!("iris-daemon: {err}");
+    if let Err(err) = lumora_daemon::run() {
+        eprintln!("lumora-daemon: {err}");
         std::process::exit(1);
     }
 }

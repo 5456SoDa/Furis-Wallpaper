@@ -1,6 +1,6 @@
 ; Iris uninstall cleanup.
 ; Removes only data Iris itself creates outside the install folder:
-; - the HKCU Run value that starts iris-daemon at sign-in
+; - the HKCU Run value that starts lumora-daemon at sign-in
 ; - %LOCALAPPDATA%\iris\state (active wallpaper and autostart marker)
 ; - %LOCALAPPDATA%\iris\video-wallpaper (staged video/GIF cache)
 ; User wallpaper files are never touched.
@@ -61,7 +61,7 @@
   !insertmacro IrisUninstallCleanup
 !macroend
 
-; Stop a running iris-daemon before files are replaced.
+; Stop a running lumora-daemon (and the old iris-daemon) before files are replaced.
 ; An old daemon keeps its deleted exe locked and keeps answering the IPC
 ; pipe, so the new manager thinks the engine is up and never starts the
 ; new one. taskkill needs no admin for a daemon this user started; when
@@ -69,6 +69,8 @@
 ; check in supervisor.rs respawns beside itself instead.
 ; Runs on every install, including an upgrade over the old version.
 !macro IrisStopDaemon
+  nsExec::ExecToLog 'taskkill.exe /F /IM lumora-daemon.exe'
+  Pop $0
   nsExec::ExecToLog 'taskkill.exe /F /IM iris-daemon.exe'
   Pop $0
   Sleep 500
@@ -126,6 +128,9 @@
   !insertmacro IrisStopDaemon
   !insertmacro IrisFixAutostart
   !insertmacro IrisRestoreActive
+  ; The renamed daemon replaces iris-daemon.exe; remove the old file so
+  ; it cannot be started by a stale shortcut or Run value again.
+  Delete "$INSTDIR\iris-daemon.exe"
 !macroend
 
 ; Point sign-in start at the daemon in this install folder when the user
@@ -135,13 +140,13 @@
 !macro IrisFixAutostart
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "IrisDaemon"
   StrCmp $0 "" lumora_fix_new
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon" '"$INSTDIR\iris-daemon.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon" '"$INSTDIR\lumora-daemon.exe"'
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "IrisDaemon"
   Goto lumora_fix_done
   lumora_fix_new:
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon"
   StrCmp $0 "" lumora_fix_done
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon" '"$INSTDIR\iris-daemon.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon" '"$INSTDIR\lumora-daemon.exe"'
   lumora_fix_done:
 !macroend
 

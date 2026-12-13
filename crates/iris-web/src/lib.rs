@@ -15,9 +15,10 @@ mod error;
 mod host;
 mod protocol;
 
-pub use detect::{detect, WebProject};
+pub use detect::{detect, video_file_project, WebProject};
 pub use error::Error;
 pub use protocol::{entry_url, AssetRoot, ENTRY_URL, SCHEME};
+pub use protocol::{VideoPageSettings, AV1_CODEC_URL, VP9_CODEC_URL};
 
 /// Wallpaper Engine compatibility script injected before the document loads.
 pub const SHIM: &str = include_str!("shim.js");
@@ -45,6 +46,7 @@ pub struct WebWallpaperInstance {
     last_audio: Option<std::time::Instant>,
     last_telemetry: Option<std::time::Instant>,
     last_pointer: Option<std::time::Instant>,
+    last_buttons: Option<u16>,
     fps_cap: Option<Option<u32>>,
 }
 
@@ -72,6 +74,7 @@ impl WebWallpaperInstance {
                 last_audio: None,
                 last_telemetry: None,
                 last_pointer: None,
+                last_buttons: None,
                 fps_cap: None,
             },
             Err(err) => {
@@ -151,6 +154,33 @@ impl WebWallpaperInstance {
         self.flush_pointer();
     }
 
+    /// Push move + button transitions. `buttons` is a bitmask (1=left, 2=right, 4=middle).
+    pub fn push_pointer_state(&mut self, x: f32, y: f32, buttons: u16) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        if !self.live() {
+            return;
+        }
+        let prev = self.last_buttons;
+        if let Some(script) = bridge::pointer_script_buttons(x, y, buttons) {
+            self.eval(&script);
+        }
+        if prev != Some(buttons) {
+            for i in 0..3u16 {
+                let was = prev.map(|p| p & (1u16 << i) != 0).unwrap_or(false);
+                let now = buttons & (1u16 << i) != 0;
+                if was != now {
+                    if let Some(script) = bridge::pointer_button_script(x, y, i, now) {
+                        self.eval(&script);
+                    }
+                }
+            }
+            self.last_buttons = Some(buttons);
+        }
+        self.pointer = Some([x, y]);
+    }
+
     /// Remember the cursor and dispatch a `pointermove` when the page is playing.
     pub fn push_pointer(&mut self, x: f32, y: f32) {
         if !x.is_finite() || !y.is_finite() {
@@ -228,6 +258,7 @@ impl WebWallpaperInstance {
             last_audio: None,
             last_telemetry: None,
             last_pointer: None,
+            last_buttons: None,
             fps_cap: None,
         }
     }
@@ -253,7 +284,7 @@ mod tests {
         assert!(SHIM.contains("applyGeneralProperties"));
         assert!(SHIM.contains("window.iris"));
         assert!(SHIM.contains("window.ipc.postMessage"));
-        assert!(SHIM.contains("0.1.4"));
+        assert!(SHIM.contains("0.1.5"));
     }
 
     #[test]
@@ -272,6 +303,7 @@ mod tests {
             properties: serde_json::json!({}),
             general: serde_json::Value::Null,
             root: Arc::new(AssetRoot::directory(&dir).expect("root")),
+            video: None,
         };
         let instance = WebWallpaperInstance::open(
             project,

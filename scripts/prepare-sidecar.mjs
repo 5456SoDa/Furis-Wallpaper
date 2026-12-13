@@ -1,4 +1,4 @@
-// Copy the built `iris-daemon` binary where Tauri bundles sidecar binaries.
+// Copy the built `lumora-daemon` binary where Tauri bundles sidecar binaries.
 //
 // Tauri reads `bundle.externalBin` and expects `<name>-<target-triple><exe>`.
 // Run this before `tauri build`, so the installer always contains a daemon.
@@ -20,7 +20,7 @@ if (!host) {
 }
 const triple = host.replace("host:", "").trim();
 
-const args = ["build", "-p", "iris-daemon"];
+const args = ["build", "-p", "lumora-daemon"];
 if (profile === "release") {
   args.push("--release");
 }
@@ -30,7 +30,7 @@ try {
 } catch (error) {
   console.error(
     "prepare-sidecar: the daemon build failed. A running Iris locks " +
-      `target/${profile}/iris-daemon, so close Iris and iris-daemon, then run this again.`,
+      `target/${profile}/lumora-daemon, so close Lumora and lumora-daemon, then run this again.`,
   );
   process.exit(typeof error.status === "number" ? error.status : 1);
 }
@@ -38,12 +38,12 @@ try {
 const targetDir = process.env.CARGO_TARGET_DIR
   ? join(root, process.env.CARGO_TARGET_DIR)
   : join(root, "target");
-const source = join(targetDir, profile, `iris-daemon${exe}`);
+const source = join(targetDir, profile, `lumora-daemon${exe}`);
 const destination = join(
   root,
   "src-tauri",
   "binaries",
-  `iris-daemon-${triple}${exe}`,
+  `lumora-daemon-${triple}${exe}`,
 );
 mkdirSync(dirname(destination), { recursive: true });
 copyFileSync(source, destination);

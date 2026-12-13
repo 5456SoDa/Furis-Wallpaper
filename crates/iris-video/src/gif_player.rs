@@ -34,8 +34,8 @@ pub struct GifPlayer {
 impl GifPlayer {
     /// Decode every frame of `path`. A single-picture GIF yields one frame.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let meta = std::fs::symlink_metadata(path)
-            .map_err(|err| Error::open(path, err.to_string()))?;
+        let meta =
+            std::fs::symlink_metadata(path).map_err(|err| Error::open(path, err.to_string()))?;
         if !meta.file_type().is_file() {
             return Err(Error::open(path, "not a regular file"));
         }

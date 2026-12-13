@@ -1,6 +1,6 @@
 //! Bundle setup for the manager.
 //!
-//! The installer must ship `iris-daemon`, so `tauri.conf.json` lists it in
+//! The installer must ship `lumora-daemon`, so `tauri.conf.json` lists it in
 //! `bundle.externalBin`. Tauri fails the build when that file is absent, which
 //! would break a plain `cargo build` on a fresh clone. This script puts a copy
 //! in place first: the real binary when one is already built, a placeholder
@@ -21,14 +21,14 @@ fn ensure_sidecar() {
     } else {
         ""
     };
-    let name = format!("iris-daemon-{target}{exe}");
+    let name = format!("lumora-daemon-{target}{exe}");
     let destination = Path::new("binaries").join(&name);
     println!("cargo:rerun-if-changed=binaries");
     if destination.is_file() {
         return;
     }
     if let Some(dir) = target_dir(&profile) {
-        let source = dir.join(format!("iris-daemon{exe}"));
+        let source = dir.join(format!("lumora-daemon{exe}"));
         if source.is_file() {
             if let Some(parent) = destination.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -46,7 +46,7 @@ fn ensure_sidecar() {
     );
     if std::fs::write(
         &destination,
-        b"Placeholder written by build.rs. Run `bun run sidecar` to build iris-daemon.\n",
+        b"Placeholder written by build.rs. Run `bun run sidecar` to build lumora-daemon.\n",
     )
     .is_err()
     {

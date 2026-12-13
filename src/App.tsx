@@ -136,6 +136,7 @@ function App() {
     const apply = () => {
       if (!isHexColour(accent)) {
         for (const name of derived) root.style.removeProperty(name);
+        root.style.removeProperty("--background");
         return;
       }
       const dark = root.classList.contains("dark");
@@ -155,6 +156,11 @@ function App() {
       root.style.setProperty("--ring", ink);
       root.style.setProperty("--accent", `color-mix(in oklab, ${accent} 16%, transparent)`);
       root.style.setProperty("--accent-foreground", ink);
+      if (settings.tintWithWallpaper) {
+        root.style.setProperty("--background", `color-mix(in oklab, ${accent} ${dark ? 10 : 6}%, ${dark ? "#0C0E13" : "#F6F7F9"})`);
+      } else {
+        root.style.removeProperty("--background");
+      }
     };
 
     apply();
@@ -162,7 +168,7 @@ function App() {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
-  }, [settings.accentColor, settings.theme]);
+  }, [settings.accentColor, settings.theme, settings.tintWithWallpaper]);
 
   const updateSettings = useCallback((partial: Partial<ManagerSettings>) => {
     setSettings((current) => ({ ...current, ...partial }));
@@ -204,6 +210,7 @@ function App() {
         scale: active.scale,
         pause_on_fullscreen: active.pauseOnFullscreen,
         pause_on_game: active.pauseOnGame,
+        react_to_mouse: active.reactToMouse,
         battery_fps: battery,
         render_scale: active.renderScale,
         battery_static: active.batteryStatic,

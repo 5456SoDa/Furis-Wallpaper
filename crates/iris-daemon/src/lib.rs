@@ -1,4 +1,4 @@
-//! Iris wallpaper daemon.
+//! Lumora wallpaper daemon.
 //!
 //! Linux listens on a Unix socket and presents on Wayland layer-shell surfaces.
 //! Frame pacing there comes from `wl_surface.frame`. Windows listens on

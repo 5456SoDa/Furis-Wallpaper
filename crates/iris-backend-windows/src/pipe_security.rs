@@ -69,9 +69,8 @@ pub fn free_pipe_security(attrs: *mut std::ffi::c_void) {
         return;
     }
     // Safety: `attrs` came from `Box::into_raw` in `pipe_security_attributes`.
-    let boxed = unsafe {
-        Box::from_raw(attrs as *mut windows::Win32::Security::SECURITY_ATTRIBUTES)
-    };
+    let boxed =
+        unsafe { Box::from_raw(attrs as *mut windows::Win32::Security::SECURITY_ATTRIBUTES) };
     if !boxed.lpSecurityDescriptor.is_null() {
         // Safety: the descriptor was allocated by the OS converter with
         // LocalAlloc semantics, and this is its only owner.

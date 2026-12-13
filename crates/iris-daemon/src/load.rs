@@ -318,9 +318,9 @@ fn try_bytes(path: &str, bytes: &[u8]) -> Option<DecodedTexture> {
         return decode_tex(bytes).ok().flatten();
     }
     match extension {
-        Some(
-            "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico",
-        ) => decode_memory(bytes).ok(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico") => {
+            decode_memory(bytes).ok()
+        }
         _ => None,
     }
 }

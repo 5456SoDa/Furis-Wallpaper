@@ -1,11 +1,11 @@
 [Unit]
-Description=Iris live wallpaper
+Description=Lumora live wallpaper
 After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/iris-daemon
+ExecStart=%h/.local/bin/lumora-daemon
 Restart=on-failure
 RestartSec=2
 

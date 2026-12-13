@@ -1,5 +1,5 @@
 //! Lumora manager. This process is the tray UI and the IPC client.
-//! Wayland and the GPU stay in `iris-daemon`.
+//! Wayland and the GPU stay in `lumora-daemon`.
 
 mod client;
 mod commands;
@@ -16,7 +16,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Manager, RunEvent, WindowEvent};
 
-/// Hide the window on close. Quit Manager leaves the wallpaper daemon running.
+/// Close the window quits the manager. The wallpaper daemon keeps running.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let client = DaemonClient::local();
@@ -73,15 +73,16 @@ pub fn run() {
                 api.prevent_exit();
             }
         }
-        RunEvent::WindowEvent { label, event, .. } => {
+        RunEvent::WindowEvent { event, .. } => {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if quitting_for_run.load(Ordering::SeqCst) {
-                    return;
-                }
+                // Closing the window quits the manager for real. The daemon
+                // is a separate process, so the wallpaper keeps playing.
+                quitting_for_run.store(true, Ordering::SeqCst);
                 api.prevent_close();
-                if let Some(window) = app.get_webview_window(&label) {
-                    let _ = window.hide();
+                if let Some(tray) = app.try_state::<tauri::tray::TrayIcon>() {
+                    let _ = tray.set_visible(false);
                 }
+                app.exit(0);
             }
         }
         _ => {}
@@ -103,7 +104,9 @@ fn install_tray(
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
-        &[&status, &separator, &pause, &resume, &next, &open, &stop, &quit],
+        &[
+            &status, &separator, &pause, &resume, &next, &open, &stop, &quit,
+        ],
     )?;
 
     let menu_client = client.clone();
@@ -175,8 +178,12 @@ fn install_tray(
 
     let status_loop = status.clone();
     let client_loop = client.clone();
+    let loop_quitting = Arc::clone(&quitting);
     tauri::async_runtime::spawn(async move {
         loop {
+            if loop_quitting.load(Ordering::SeqCst) {
+                break;
+            }
             let text = match client_loop.list_monitors().await {
                 Ok(monitors) => running_label(monitors.len()),
                 Err(err) => {

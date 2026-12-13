@@ -1,13 +1,13 @@
 [package]
-name = "iris-daemon"
-description = "Iris wallpaper daemon: IPC server, monitor lifecycle, and the frame loop."
+name = "lumora-daemon"
+description = "Lumora wallpaper daemon: IPC server, monitor lifecycle, and the frame loop."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "iris-daemon"
+name = "lumora-daemon"
 path = "src/main.rs"
 
 [dependencies]

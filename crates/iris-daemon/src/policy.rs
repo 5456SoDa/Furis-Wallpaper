@@ -151,6 +151,7 @@ mod tests {
             scale: ScaleMode::Fill,
             pause_on_fullscreen: true,
             pause_on_game: false,
+            react_to_mouse: true,
             battery_fps: battery,
             render_scale: 1.0,
             battery_static: false,

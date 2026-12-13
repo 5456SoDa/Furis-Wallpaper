@@ -200,9 +200,7 @@ fn sway_socket_fullscreen(path: &std::path::Path) -> Option<bool> {
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn window_rect(
-    hwnd: windows::Win32::Foundation::HWND,
-) -> Option<(PixelRect, bool)> {
+fn window_rect(hwnd: windows::Win32::Foundation::HWND) -> Option<(PixelRect, bool)> {
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, GWL_STYLE, WS_CHILD, WS_POPUP,
@@ -411,8 +409,18 @@ mod tests {
 
     #[test]
     fn union_of_windows_can_occlude() {
-        let left = PixelRect { x: 0, y: 0, width: 960, height: 1080 };
-        let right = PixelRect { x: 960, y: 0, width: 960, height: 1080 };
+        let left = PixelRect {
+            x: 0,
+            y: 0,
+            width: 960,
+            height: 1080,
+        };
+        let right = PixelRect {
+            x: 960,
+            y: 0,
+            width: 960,
+            height: 1080,
+        };
         assert!(union_covers_output(&[left, right], output()));
         assert!(!union_covers_output(&[left], output()));
         assert!(!union_covers_output(&[], output()));

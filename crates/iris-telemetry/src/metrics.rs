@@ -14,7 +14,7 @@ use crate::game_mode::{probe_covered, probe_fullscreen, PixelRect};
 use crate::power::{self, net_unit, PowerSource, PowerState};
 
 /// Default poll period. Long enough that the sampler stays under a fraction of a core.
-pub const DEFAULT_INTERVAL: Duration = Duration::from_millis(500);
+pub const DEFAULT_INTERVAL: Duration = Duration::from_millis(1000);
 
 /// One published sample. Rates and fractions are `0.0..=1.0`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
