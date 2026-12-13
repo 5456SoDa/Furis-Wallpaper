@@ -6,6 +6,20 @@ Lumora uses a two-part version: `0.1.x` is a patch line.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-13
+
+### Fixed
+
+- Web wallpapers stayed blank on Windows: the navigation filter only
+  accepted the raw `iris://wallpaper/` URL, but wry presents the custom
+  scheme to WebView2 through the `http://iris.wallpaper/` workaround.
+  The initial navigation was therefore cancelled and the view stayed on
+  `about:blank`, so the page never loaded and never received pointer
+  events. The filter now accepts both forms (and rejects look-alike
+  hosts such as `http://iris.wallpaper.evil.com/`). Page-load and
+  navigation outcomes are logged so a blank wallpaper is diagnosable
+  from the daemon log.
+
 ## [0.1.5] - 2026-12-13
 
 ### Added

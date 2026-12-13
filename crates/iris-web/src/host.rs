@@ -27,7 +27,14 @@ static PROFILE: AtomicU64 = AtomicU64::new(1);
 /// (`http`, `https`, `file`, `ftp`, `data` beyond the entry page) is denied:
 /// no internet, no local files, no popups, no downloads.
 fn is_wallpaper_url(url: &str) -> bool {
-    url.starts_with("iris://wallpaper/") || url.starts_with("http://127.0.0.1:")
+    // On Windows, wry presents the custom scheme to WebView2 through the
+    // http workaround (`http://iris.wallpaper/...`), which is what the
+    // navigation handler actually sees; the `iris://` form reaches it on
+    // other platforms. Accept both, and nothing else.
+    url.starts_with("iris://wallpaper/")
+        || url.starts_with("http://iris.wallpaper/")
+        || url.starts_with("https://iris.wallpaper/")
+        || url.starts_with("http://127.0.0.1:")
 }
 
 #[cfg(test)]
@@ -37,6 +44,8 @@ mod sandbox_tests {
     #[test]
     fn only_own_files_pass() {
         assert!(is_wallpaper_url("iris://wallpaper/index.html"));
+        assert!(is_wallpaper_url("http://iris.wallpaper/index.html"));
+        assert!(is_wallpaper_url("https://iris.wallpaper/index.html"));
         assert!(is_wallpaper_url("http://127.0.0.1:8765/1/index.html"));
         for url in [
             "https://example.com/x.js",
@@ -46,6 +55,8 @@ mod sandbox_tests {
             "data:text/html,hi",
             "javascript:alert(1)",
             "iris://other/index.html",
+            "http://iris.other/index.html",
+            "http://iris.wallpaper.evil.com/index.html",
         ] {
             assert!(!is_wallpaper_url(url), "{url}");
         }
@@ -368,6 +379,17 @@ mod platform {
                 .map_err(|err| err.to_string())?;
             use wry::WebViewExtWindows;
             let hwnd = view.hwnd().0 as isize;
+            // The initial navigation already ran inside build_as_child,
+            // with the wry http workaround applied to the `iris://` entry.
+            // Sending the raw `iris://` URL again would fail in WebView2,
+            // which does not know the scheme, so just record where it
+            // landed. If it is still about:blank, the page log shows why.
+            let landed = view.url().unwrap_or_default();
+            if landed.is_empty() || landed == "about:blank" {
+                tracing::warn!("web wallpaper stayed unloaded after create: url={landed}");
+            } else {
+                tracing::info!("web wallpaper loaded: {landed}");
+            }
             Ok((view, hwnd))
         }));
         match built {
@@ -479,9 +501,23 @@ fn webview_builder<'a>(
                 .get(http::header::RANGE)
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
-            root.respond_with_range(&request.uri().to_string(), range.as_deref())
+            let uri = request.uri().to_string();
+            tracing::debug!("web wallpaper protocol request: {uri}");
+            root.respond_with_range(&uri, range.as_deref())
         })
-        .with_navigation_handler(|url: String| is_wallpaper_url(&url))
+        .with_navigation_handler(|url: String| {
+            let ok = is_wallpaper_url(&url);
+            tracing::info!("web wallpaper navigation: {url} allowed={ok}");
+            ok
+        })
+        .with_on_page_load_handler(|event, url| match event {
+            wry::PageLoadEvent::Started => {
+                tracing::info!("web wallpaper page loading started: {url}");
+            }
+            wry::PageLoadEvent::Finished => {
+                tracing::info!("web wallpaper page load finished: {url}");
+            }
+        })
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_download_started_handler(|_, _| false)
         .with_url(entry)
