@@ -218,11 +218,14 @@ fn serve_video(stream: &mut TcpStream, root: &Path, token: &str) -> std::io::Res
     // process's random token. Other local programs learn neither.
     let host_ok = text.lines().any(|line| {
         let lower = line.to_ascii_lowercase();
-        lower.starts_with("host:")
-            && matches!(
-                lower[5..].trim(),
-                "127.0.0.1" | "localhost" | h if h.starts_with("127.0.0.1:") || h.starts_with("localhost:")
-            )
+        if !lower.starts_with("host:") {
+            return false;
+        }
+        let host = lower[5..].trim();
+        host == "127.0.0.1"
+            || host == "localhost"
+            || host.starts_with("127.0.0.1:")
+            || host.starts_with("localhost:")
     });
     let token_ok = target
         .split(['?', '#'])
