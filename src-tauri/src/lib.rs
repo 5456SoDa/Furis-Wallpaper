@@ -51,8 +51,13 @@ pub fn run() {
             gnome::install_gnome_extension,
             import_url::import_media_url,
             commands::check_latest_release,
+            commands::allow_media_path,
         ])
         .setup(move |app| {
+            // Static asset scope covers Pictures/Video; also allow the
+            // library folder saved from last run so previews work before
+            // the library view mounts and calls allow_media_path.
+            commands::allow_saved_library(app.handle());
             commands::ensure_autostart_once();
             commands::ensure_autostart_current();
             install_tray(app, client, quitting)?;

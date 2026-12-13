@@ -198,64 +198,117 @@ export function loadSettings(): ManagerSettings {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return defaultSettings;
-    const parsed = JSON.parse(raw) as Partial<ManagerSettings>;
-    const next: ManagerSettings = { ...defaultSettings, ...parsed };
-    next.favorites = Array.isArray(parsed.favorites) ? parsed.favorites : [];
-    next.recent = Array.isArray(parsed.recent) ? parsed.recent : [];
-    next.playlist = Array.isArray(parsed.playlist) ? parsed.playlist : [];
-    if (!Number.isFinite(next.playlistMinutes) || next.playlistMinutes < 1) {
-      next.playlistMinutes = defaultSettings.playlistMinutes;
-    }
-    if (!Number.isFinite(next.playlistSeconds) || next.playlistSeconds < 5) {
-      next.playlistSeconds = next.playlistMinutes * 60;
-    }
-    if (next.language !== "en" && next.language !== "th") {
-      next.language = "en";
-    }
-    if (next.libraryViewMode !== "grid" && next.libraryViewMode !== "list") {
-      next.libraryViewMode = "grid";
-    }
-    if (!Number.isFinite(next.rate) || next.rate <= 0 || next.rate > 8) {
-      next.rate = 1;
-    }
-    if (!Number.isFinite(next.volume) || next.volume < 0 || next.volume > 1) {
-      next.volume = 1;
-    }
-    if (!Number.isFinite(next.renderScale) || next.renderScale < 0.5 || next.renderScale > 1) {
-      next.renderScale = 1;
-    }
-    if (typeof next.batteryStatic !== "boolean") {
-      next.batteryStatic = false;
-    }
-    if (typeof next.reactToMouse !== "boolean") {
-      next.reactToMouse = true;
-    }
-    if (typeof next.tintWithWallpaper !== "boolean") {
-      next.tintWithWallpaper = false;
-    }
-    if (typeof next.checkForUpdates !== "boolean") {
-      next.checkForUpdates = true;
-    }
-    // Existing users already have settings saved, so do not show the tour.
-    if (typeof parsed.onboardingSeen !== "boolean") {
-      next.onboardingSeen = true;
-    } else {
-      next.onboardingSeen = parsed.onboardingSeen;
-    }
-    if (
-      next.gpuPreference !== "auto" &&
-      next.gpuPreference !== "discrete" &&
-      next.gpuPreference !== "integrated"
-    ) {
-      next.gpuPreference = "auto";
-    }
-    if (typeof next.accentColor !== "string" || (next.accentColor && !isHexColour(next.accentColor))) {
-      next.accentColor = "";
-    }
-    return next;
+    return sanitizeSettings(JSON.parse(raw) as unknown);
   } catch {
     return defaultSettings;
   }
+}
+
+/**
+ * Validate a stored settings value field by field. Each field is checked
+ * on its own type and range; a field of the wrong shape falls back to
+ * that field's default instead of spreading over the defaults, so one
+ * corrupt value can never crash the manager later. Exported for tests.
+ */
+export function sanitizeSettings(parsed: unknown): ManagerSettings {
+  const src: Record<string, unknown> =
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  const next: ManagerSettings = { ...defaultSettings };
+  const str = (key: string): string | undefined =>
+    typeof src[key] === "string" ? (src[key] as string) : undefined;
+  const bool = (key: string): boolean | undefined =>
+    typeof src[key] === "boolean" ? (src[key] as boolean) : undefined;
+  const num = (key: string): number | undefined =>
+    typeof src[key] === "number" && Number.isFinite(src[key] as number)
+      ? (src[key] as number)
+      : undefined;
+  const list = (key: string): SavedWallpaper[] | undefined => {
+    if (!Array.isArray(src[key])) return undefined;
+    return (src[key] as unknown[]).filter(
+      (entry): entry is SavedWallpaper =>
+        entry !== null &&
+        typeof entry === "object" &&
+        typeof (entry as SavedWallpaper).path === "string" &&
+        typeof (entry as SavedWallpaper).kind === "string",
+    );
+  };
+
+  const language = str("language");
+  if (language === "en" || language === "th") next.language = language;
+  const theme = str("theme");
+  if (theme === "light" || theme === "dark" || theme === "system") next.theme = theme;
+  const accent = str("accentColor");
+  if (accent !== undefined) next.accentColor = accent && isHexColour(accent) ? accent : "";
+  const libraryPath = str("libraryPath");
+  if (libraryPath !== undefined) next.libraryPath = libraryPath;
+  const scale = str("scale");
+  if (scale === "fill" || scale === "fit" || scale === "stretch" || scale === "center") {
+    next.scale = scale as ScaleMode;
+  }
+  const volume = num("volume");
+  if (volume !== undefined && volume >= 0 && volume <= 1) next.volume = volume;
+  const muted = bool("muted");
+  if (muted !== undefined) next.muted = muted;
+  const looping = bool("looping");
+  if (looping !== undefined) next.looping = looping;
+  const rate = num("rate");
+  if (rate !== undefined && rate > 0 && rate <= 8) next.rate = rate;
+  const fpsCap = str("fpsCap");
+  if (fpsCap !== undefined && (fpsCap === "" || /^\d+$/.test(fpsCap))) next.fpsCap = fpsCap;
+  const batteryFps = str("batteryFps");
+  if (batteryFps !== undefined && (batteryFps === "" || /^\d+$/.test(batteryFps))) {
+    next.batteryFps = batteryFps;
+  }
+  const renderScale = num("renderScale");
+  if (renderScale !== undefined && renderScale >= 0.5 && renderScale <= 1) {
+    next.renderScale = renderScale;
+  }
+  const batteryStatic = bool("batteryStatic");
+  if (batteryStatic !== undefined) next.batteryStatic = batteryStatic;
+  const gpu = str("gpuPreference");
+  if (gpu === "auto" || gpu === "discrete" || gpu === "integrated") next.gpuPreference = gpu;
+  const pauseOnFullscreen = bool("pauseOnFullscreen");
+  if (pauseOnFullscreen !== undefined) next.pauseOnFullscreen = pauseOnFullscreen;
+  const pauseOnGame = bool("pauseOnGame");
+  if (pauseOnGame !== undefined) next.pauseOnGame = pauseOnGame;
+  const audioReactive = bool("audioReactive");
+  if (audioReactive !== undefined) next.audioReactive = audioReactive;
+  const reactToMouse = bool("reactToMouse");
+  if (reactToMouse !== undefined) next.reactToMouse = reactToMouse;
+  const tint = bool("tintWithWallpaper");
+  if (tint !== undefined) next.tintWithWallpaper = tint;
+  const checkForUpdates = bool("checkForUpdates");
+  if (checkForUpdates !== undefined) next.checkForUpdates = checkForUpdates;
+  // Existing users already have settings saved, so a missing or corrupt
+  // flag means the tour was already handled: never show it again.
+  const onboardingSeen = bool("onboardingSeen");
+  next.onboardingSeen = onboardingSeen ?? true;
+  const favorites = list("favorites");
+  if (favorites !== undefined) next.favorites = favorites;
+  const recent = list("recent");
+  if (recent !== undefined) next.recent = recent;
+  const playlist = list("playlist");
+  if (playlist !== undefined) next.playlist = playlist;
+  const playlistEnabled = bool("playlistEnabled");
+  if (playlistEnabled !== undefined) next.playlistEnabled = playlistEnabled;
+  const playlistMinutes = num("playlistMinutes");
+  if (playlistMinutes !== undefined && playlistMinutes >= 1) {
+    next.playlistMinutes = playlistMinutes;
+  }
+  const playlistSeconds = num("playlistSeconds");
+  next.playlistSeconds =
+    playlistSeconds !== undefined && playlistSeconds >= 5
+      ? playlistSeconds
+      : next.playlistMinutes * 60;
+  const shufflePlaylist = bool("shufflePlaylist");
+  if (shufflePlaylist !== undefined) next.shufflePlaylist = shufflePlaylist;
+  const sidebarCollapsed = bool("sidebarCollapsed");
+  if (sidebarCollapsed !== undefined) next.sidebarCollapsed = sidebarCollapsed;
+  const viewMode = str("libraryViewMode");
+  if (viewMode === "grid" || viewMode === "list") next.libraryViewMode = viewMode;
+  return next;
 }
 
 export function saveSettings(settings: ManagerSettings) {

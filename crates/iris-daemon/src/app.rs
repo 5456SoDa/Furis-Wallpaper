@@ -624,8 +624,13 @@ impl App {
             match step {
                 ReadStep::Bytes(0) => continue,
                 ReadStep::Bytes(n) => {
-                    if let Some(slot) = self.clients.get_mut(&id) {
-                        slot.decoder.push(&buf[..n]);
+                    let pushed = match self.clients.get_mut(&id) {
+                        Some(slot) => slot.decoder.push(&buf[..n]),
+                        None => Ok(()),
+                    };
+                    if pushed.is_err() {
+                        self.drop_client(id);
+                        return false;
                     }
                 }
                 ReadStep::Blocked => return true,
@@ -916,7 +921,7 @@ impl App {
     ) -> Result<ResponseBody, Error> {
         if !crate::desktop_bg::shell_extension_ready() {
             return Err(Error::Unsupported(
-                "Log out and back in once. Iris will then show the video as the desktop background, not as a window.".to_owned(),
+                "The GNOME Shell extension is not loaded or its state cannot be confirmed (check the log). Log out and back in once, then Iris will show the video as the desktop background, not as a window.".to_owned(),
             ));
         }
         if !path.is_file() {
@@ -2446,7 +2451,7 @@ mod tests {
         loop {
             let n = stream.read(&mut buf).expect("read");
             assert!(n > 0, "daemon closed the socket");
-            decoder.push(&buf[..n]);
+            decoder.push(&buf[..n]).expect("push frame");
             if let Some(payload) = decoder.next_payload().expect("frame") {
                 return IpcResponse::from_payload(&payload).expect("response");
             }

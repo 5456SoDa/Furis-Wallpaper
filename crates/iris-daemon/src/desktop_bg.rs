@@ -27,6 +27,38 @@ fn page_cap(config: &WallpaperConfig) -> Option<u32> {
 
 const SCHEMA: &str = "org.gnome.desktop.background";
 
+/// CSP for the local video server pages. The generated page loads only its
+/// own clip from the same origin; everything else is denied.
+const VIDEO_SERVER_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// Random per-process token for the local video server URL. Hex from the
+/// system clock, pid, and an atomic counter mixed with a simple scramble;
+/// it only needs to be unguessable by other local processes, not a secret
+/// store. The server refuses every request without it.
+fn video_token() -> &'static str {
+    static TOKEN: OnceLock<String> = OnceLock::new();
+    TOKEN.get_or_init(|| {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0x9e37_79b9_7f4a_7c15);
+        let mut state = COUNTER.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos() as u64)
+            .unwrap_or(0);
+        state ^= nanos ^ (std::process::id() as u64).wrapping_mul(0x2545_F491_4F6C_DD1D);
+        let mut out = String::with_capacity(32);
+        for _ in 0..4 {
+            // xorshift64*
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            let value = state.wrapping_mul(0x2545_F491_4F6C_DD1D);
+            out.push_str(&format!("{value:016x}"));
+        }
+        out
+    })
+}
+
 /// One still image currently shown as the session background.
 pub(crate) struct DesktopBackground {
     pub index: u32,
@@ -72,9 +104,10 @@ pub(crate) fn video_project(
     )?;
     let directory = video_stage_dir().join(&slot);
     let root = iris_web::AssetRoot::directory(&directory)?;
-    let port = video_port()?;
+    let (port, token) = video_server()?;
     Ok(iris_web::WebProject {
-        entry_url: format!("http://127.0.0.1:{port}/{slot}/index.html"),
+        entry_url: format!("http://127.0.0.1:{port}/{token}/{slot}/index.html"),
+        allowed_origins: vec![format!("http://127.0.0.1:{port}")],
         properties: serde_json::json!({}),
         general: serde_json::Value::Null,
         root: Arc::new(root),
@@ -99,6 +132,11 @@ fn sanitize_slot(slot_key: &str) -> String {
     } else {
         cleaned
     }
+}
+
+/// Port and token of the local video server (started on first use).
+fn video_server() -> Result<(u16, &'static str), Error> {
+    Ok((video_port()?, video_token()))
 }
 
 fn video_port() -> Result<u16, Error> {
@@ -126,22 +164,34 @@ fn video_port() -> Result<u16, Error> {
 }
 
 fn accept_video(listener: TcpListener, root: PathBuf) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+    const MAX_ACTIVE: usize = 32;
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else {
             continue;
         };
+        if ACTIVE.fetch_add(1, Ordering::Relaxed) >= MAX_ACTIVE {
+            ACTIVE.fetch_sub(1, Ordering::Relaxed);
+            continue;
+        }
         let root = root.clone();
-        let _ = std::thread::Builder::new()
+        let token = video_token().to_owned();
+        let spawned = std::thread::Builder::new()
             .name("iris-video-req".to_owned())
             .spawn(move || {
                 let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
                 let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(30)));
-                let _ = serve_video(&mut stream, &root);
+                let _ = serve_video(&mut stream, &root, &token);
+                ACTIVE.fetch_sub(1, Ordering::Relaxed);
             });
+        if spawned.is_err() {
+            ACTIVE.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 
-fn serve_video(stream: &mut TcpStream, root: &Path) -> std::io::Result<()> {
+fn serve_video(stream: &mut TcpStream, root: &Path, token: &str) -> std::io::Result<()> {
     let mut header = Vec::new();
     let mut byte = [0u8; 1];
     while header.len() < 8192 {
@@ -163,7 +213,30 @@ fn serve_video(stream: &mut TcpStream, root: &Path) -> std::io::Result<()> {
     if method != "GET" && method != "HEAD" {
         return write_status(stream, 405, "text/plain", None, b"method");
     }
+    // Only this machine's own webview may use the server: the Host header
+    // must name our loopback listener and the path must carry this
+    // process's random token. Other local programs learn neither.
+    let host_ok = text.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.starts_with("host:")
+            && matches!(
+                lower[5..].trim(),
+                "127.0.0.1" | "localhost" | h if h.starts_with("127.0.0.1:") || h.starts_with("localhost:")
+            )
+    });
+    let token_ok = target
+        .split(['?', '#'])
+        .next()
+        .is_some_and(|path| path.split('/').any(|segment| segment == token));
+    if !host_ok || !token_ok {
+        return write_status(stream, 403, "text/plain", None, b"forbidden");
+    }
     let trimmed = path.trim_start_matches('/');
+    let trimmed = trimmed
+        .split('/')
+        .filter(|segment| *segment != token)
+        .collect::<Vec<_>>()
+        .join("/");
     let (slot, file_part) = match trimmed.split_once('/') {
         Some((slot, file))
             if !slot.is_empty()
@@ -194,7 +267,7 @@ fn serve_video(stream: &mut TcpStream, root: &Path) -> std::io::Result<()> {
         let Some((start, end)) = byte_range(spec, len) else {
             let body = b"range";
             let headers = format!(
-                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Security-Policy: {VIDEO_SERVER_CSP}\r\nContent-Range: bytes */{len}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
             stream.write_all(headers.as_bytes())?;
@@ -203,7 +276,7 @@ fn serve_video(stream: &mut TcpStream, root: &Path) -> std::io::Result<()> {
         };
         let slice = end - start + 1;
         let headers = format!(
-            "HTTP/1.1 206 Partial Content\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{len}\r\nContent-Length: {slice}\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {mime}\r\nContent-Security-Policy: {VIDEO_SERVER_CSP}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{len}\r\nContent-Length: {slice}\r\nConnection: close\r\n\r\n"
         );
         stream.write_all(headers.as_bytes())?;
         if method != "HEAD" {
@@ -212,7 +285,7 @@ fn serve_video(stream: &mut TcpStream, root: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     let headers = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Security-Policy: {VIDEO_SERVER_CSP}\r\nAccept-Ranges: bytes\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(headers.as_bytes())?;
     if method != "HEAD" {
@@ -250,13 +323,14 @@ fn write_status(
     body: &[u8],
 ) -> std::io::Result<()> {
     let reason = match status {
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         _ => "Error",
     };
     let extra = extra.unwrap_or("");
     let headers = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\nContent-Security-Policy: {VIDEO_SERVER_CSP}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n",
         body.len()
     );
     stream.write_all(headers.as_bytes())?;
@@ -310,9 +384,10 @@ pub(crate) fn gif_project(
     )?;
     let directory = video_stage_dir().join(&slot);
     let root = iris_web::AssetRoot::directory(&directory)?;
-    let port = video_port()?;
+    let (port, token) = video_server()?;
     Ok(iris_web::WebProject {
-        entry_url: format!("http://127.0.0.1:{port}/{slot}/index.html"),
+        entry_url: format!("http://127.0.0.1:{port}/{token}/{slot}/index.html"),
+        allowed_origins: vec![format!("http://127.0.0.1:{port}")],
         properties: serde_json::json!({}),
         general: serde_json::Value::Null,
         root: Arc::new(root),
@@ -660,7 +735,17 @@ pub(crate) fn shell_extension_ready() -> bool {
     if !stamped {
         return false;
     }
-    shell_reports_active().unwrap_or(true)
+    match shell_reports_active() {
+        Some(active) => active,
+        None => {
+            // gdbus could not answer: unknown is not ready. Say so in the
+            // log instead of silently showing nothing.
+            tracing::warn!(
+                "cannot tell whether the GNOME Shell extension is active; treating it as not ready"
+            );
+            false
+        }
+    }
 }
 
 fn shell_reports_active() -> Option<bool> {

@@ -116,9 +116,13 @@ pub fn video_page_script(settings: &crate::protocol::VideoPageSettings) -> Strin
     let scale = settings.scale;
     let looping = settings.looping;
     let muted = settings.muted;
-    let rate = settings.rate;
+    let rate = if settings.rate.is_finite() && settings.rate > 0.0 && settings.rate <= 8.0 {
+        settings.rate
+    } else {
+        1.0
+    };
     format!(
-        "(function(){{window.__lumoraVideo={{scale:\"{scale}\",loop:{looping},muted:{muted},rate:{rate}}};}})();"
+        "(function(){{window.__lumoraVideo={{scale:\"{scale}\",loop:{looping},muted:{muted},rate:{rate:.4}}};}})();"
     )
 }
 
@@ -194,6 +198,29 @@ mod tests {
         let uncapped = fps_cap_script(None);
         assert!(uncapped.contains("fpsCap=0"));
         assert!(uncapped.contains("detail:0"));
+    }
+
+    #[test]
+    fn video_page_script_clamps_a_bad_rate() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -1.0, 100.0] {
+            let settings = crate::protocol::VideoPageSettings {
+                scale: "fill",
+                looping: true,
+                muted: true,
+                rate: bad,
+            };
+            let script = video_page_script(&settings);
+            assert!(script.contains("rate:1.0000"), "{bad}: {script}");
+            assert!(!script.contains("NaN"), "{bad}: {script}");
+            assert!(!script.contains("inf"), "{bad}: {script}");
+        }
+        let ok = crate::protocol::VideoPageSettings {
+            scale: "fill",
+            looping: true,
+            muted: true,
+            rate: 2.5,
+        };
+        assert!(video_page_script(&ok).contains("rate:2.5000"));
     }
 
     #[test]

@@ -30,11 +30,26 @@ pub async fn ensure_running(client: &DaemonClient) -> Result<(), SupervisorError
     ensure_with(client, spawn_lumora_daemon).await
 }
 
-async fn ensure_with<F, Fut>(client: &DaemonClient, mut spawn: F) -> Result<(), SupervisorError>
+async fn ensure_with<F, Fut>(client: &DaemonClient, spawn: F) -> Result<(), SupervisorError>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<(), String>>,
     Fut: Send,
+{
+    ensure_with_inner(client, spawn, daemon_is_current, BUDGET).await
+}
+
+async fn ensure_with_inner<F, Fut, C>(
+    client: &DaemonClient,
+    mut spawn: F,
+    is_current: C,
+    budget: Duration,
+) -> Result<(), SupervisorError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+    Fut: Send,
+    C: Fn(&str) -> bool,
 {
     let _guard = client.lock_supervisor().await;
     // A daemon left over from an older install can still answer the pipe
@@ -50,14 +65,22 @@ where
     let mut last_error = String::from("socket is not active");
     let mut spawned = false;
     let mut spawn_result: Result<(), String> = Err(String::from("lumora-daemon was not spawned"));
-    while started.elapsed() < BUDGET {
+    while started.elapsed() < budget {
         match client.ping_exe().await {
-            Ok((_protocol, exe)) if daemon_is_current(&exe) => return Ok(()),
+            Ok((_protocol, exe)) if is_current(&exe) => return Ok(()),
             Ok(_) => {
-                let _ = client.shutdown_daemon().await;
-                let _ = crate::client::DaemonClient::disconnect_for_supervisor(client).await;
-                spawn_result = spawn().await;
-                spawned = true;
+                // Stale daemon answered. Replace it once per cycle: ask it
+                // to shut down, wait for its pipe/socket to go quiet, then
+                // spawn the sibling. Spawning on every round (the old
+                // behaviour) could start several daemons racing for the
+                // same socket before the first one exits.
+                if !spawned {
+                    let _ = client.shutdown_daemon().await;
+                    let _ = crate::client::DaemonClient::disconnect_for_supervisor(client).await;
+                    wait_for_pipe_clear(client, budget.saturating_sub(started.elapsed())).await;
+                    spawn_result = spawn().await;
+                    spawned = true;
+                }
             }
             Err(err) => {
                 last_error = err.to_string();
@@ -67,7 +90,7 @@ where
                 }
             }
         }
-        let remaining = BUDGET.saturating_sub(started.elapsed());
+        let remaining = budget.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             break;
         }
@@ -78,12 +101,25 @@ where
     let message = match spawn_result {
         Ok(()) => {
             format!(
-                "lumora-daemon did not open its socket {socket} within 3 seconds ({last_error})"
+                "lumora-daemon did not open its socket {socket} within {} seconds ({last_error})",
+                budget.as_secs().max(1)
             )
         }
         Err(err) => format!("lumora-daemon is not available at {socket} ({last_error}). {err}"),
     };
     Err(SupervisorError::Unavailable { message })
+}
+
+/// Wait (briefly) until the socket stops answering, so a fresh daemon
+/// does not race a still-exiting stale one for the same name.
+async fn wait_for_pipe_clear(client: &DaemonClient, within: Duration) {
+    let deadline = std::time::Instant::now() + within.min(Duration::from_millis(900));
+    while std::time::Instant::now() < deadline {
+        if client.ping_exe().await.is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 async fn spawn_lumora_daemon() -> Result<(), String> {
@@ -156,7 +192,33 @@ fn daemon_is_current_with(answering_exe: &str, sibling: Option<&std::path::Path>
         // this check runs, so it would wave the old daemon through.
         return false;
     }
-    answering_exe.eq_ignore_ascii_case(&sibling.display().to_string())
+    paths_match(std::path::Path::new(answering_exe), sibling)
+}
+
+/// Compare two exe paths after canonicalizing when they exist, and after
+/// normalizing separators, `\\\\?\\` prefixes, and (on Windows) case
+/// when they do not. A raw text compare misjudges 8.3 short names,
+/// symlinks, and mixed separators.
+fn paths_match(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let left = a.canonicalize().unwrap_or_else(|_| a.to_path_buf());
+    let right = b.canonicalize().unwrap_or_else(|_| b.to_path_buf());
+    normalize_for_compare(&left) == normalize_for_compare(&right)
+}
+
+fn normalize_for_compare(path: &std::path::Path) -> String {
+    let mut text = path.display().to_string().replace('\\', "/");
+    if let Some(rest) = text.strip_prefix("//?/UNC/") {
+        text = format!("//{rest}");
+    } else if let Some(rest) = text.strip_prefix("//?/") {
+        text = rest.to_owned();
+    }
+    while text.ends_with('/') && text.len() > 1 {
+        text.pop();
+    }
+    if cfg!(windows) {
+        text = text.to_ascii_lowercase();
+    }
+    text
 }
 
 fn daemon_file_name() -> &'static str {
@@ -171,7 +233,7 @@ fn daemon_file_name() -> &'static str {
 mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[cfg(unix)]
@@ -232,13 +294,93 @@ mod tests {
     fn only_the_sibling_exe_passes() {
         let sibling = PathBuf::from("C:/apps/iris/lumora-daemon.exe");
         assert!(daemon_is_current_with(
-            "c:/Apps/Iris/Iris-Daemon.EXE",
+            "c:/Apps/Iris/LUMORA-DAEMON.EXE",
+            Some(&sibling)
+        ));
+        assert!(daemon_is_current_with(
+            "C:\\apps\\iris\\lumora-daemon.exe",
             Some(&sibling)
         ));
         assert!(!daemon_is_current_with(
             "C:/Program Files/iris/lumora-daemon.exe",
             Some(&sibling)
         ));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wrong_exe_daemon_is_replaced_with_one_spawn() {
+        let path = temp_socket("stale");
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).expect("bind");
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut decoder = iris_core::FrameDecoder::new();
+                    let mut buf = vec![0u8; 1024];
+                    loop {
+                        let read = match stream.read(&mut buf).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => n,
+                        };
+                        if decoder.push(&buf[..read]).is_err() {
+                            return;
+                        }
+                        let Ok(Some(payload)) = decoder.next_payload() else {
+                            continue;
+                        };
+                        let Ok(request) = iris_core::IpcRequest::from_payload(&payload) else {
+                            return;
+                        };
+                        let shutdown = request.method == "shutdown";
+                        let body = if shutdown {
+                            ResponseBody::Ack
+                        } else {
+                            ResponseBody::Pong {
+                                protocol: PROTOCOL_VERSION,
+                                exe: "C:/elsewhere/lumora-daemon.exe".to_owned(),
+                            }
+                        };
+                        let response = IpcResponse::success(request.id, body);
+                        if stream
+                            .write_all(&response.to_frame().expect("frame"))
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                        if shutdown {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+
+        let client = DaemonClient::new(&path);
+        let spawns = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&spawns);
+        let result = ensure_with_inner(
+            &client,
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                async { Ok(()) }
+            },
+            |_| false,
+            Duration::from_millis(1500),
+        )
+        .await;
+        assert!(result.is_err(), "the stale daemon never becomes current");
+        assert_eq!(
+            spawns.load(Ordering::SeqCst),
+            1,
+            "one ensure cycle may spawn at most once"
+        );
+        server.abort();
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -262,7 +404,7 @@ mod tests {
             let mut buf = vec![0u8; 1024];
             let payload = loop {
                 let read = stream.read(&mut buf).await.expect("read");
-                decoder.push(&buf[..read]);
+                decoder.push(&buf[..read]).expect("push frame");
                 if let Some(payload) = decoder.next_payload().expect("frame") {
                     break payload;
                 }

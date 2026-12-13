@@ -29,8 +29,9 @@ contain `.` or `..` segments.
 - `..`, NULs, and drive prefixes are rejected with HTTP 403.
 - The candidate is canonicalized. A symlink that lands outside the root is 403.
 - A missing file is 404.
-- Responses carry `Access-Control-Allow-Origin: *` because the page origin is
-  the custom scheme, not a network host you control.
+- Responses carry `Access-Control-Allow-Origin: iris://wallpaper` (the page's
+  own origin) plus the strict Content Security Policy. Error responses carry
+  the same headers.
 
 Package web wallpapers are served from archive entries after the same relative
 path check. They do not use `canonicalize`, because the bytes are already in
@@ -79,10 +80,12 @@ are process-wide after the first failure.
 
 ## Data leaving the machine
 
-The daemon does not phone home. A web wallpaper can, because the page can
-fetch network URLs. That traffic is the wallpaper's, from the user's network
-namespace. Telemetry is local. It is pushed into the page only as a property
-bag (`cpu`, memory, battery, network rates). It is not uploaded by Iris.
+The daemon does not phone home. A web wallpaper page cannot fetch network
+URLs: its CSP allows only `iris://wallpaper` (or, for the Linux video
+server, that server's own loopback origin) and navigation away from those
+origins is denied by the webview host. Telemetry is local. It is pushed
+into the page only as a property bag (`cpu`, memory, battery, network
+rates). It is not uploaded by Iris.
 
 ## Logging
 

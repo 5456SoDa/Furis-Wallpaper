@@ -50,7 +50,7 @@ where
         if read == 0 {
             return Err(Error::Io("connection closed".to_owned()));
         }
-        decoder.push(&buf[..read]);
+        decoder.push(&buf[..read])?;
     }
 }
 

@@ -61,9 +61,7 @@ pub async fn import_media_url(url: String) -> Result<ImportedMedia, String> {
     let writer = tokio::task::spawn_blocking(move || -> Result<(PathBuf, u64), String> {
         fs::create_dir_all(&writer_dir)
             .map_err(|err| format!("{}: {err}", writer_dir.display()))?;
-        let destination = unique_path(&writer_dir, &stem, extension);
-        let mut file = File::create(&destination)
-            .map_err(|err| format!("{}: {err}", destination.display()))?;
+        let (destination, mut file) = create_unique(&writer_dir, &stem, extension)?;
         let mut written = 0u64;
         while let Some(chunk) = rx.blocking_recv() {
             written = written.saturating_add(chunk.len() as u64);
@@ -137,8 +135,21 @@ async fn fetch(start: reqwest::Url) -> Result<reqwest::Response, String> {
         .map_err(|err| format!("download: {err}"))?;
     let mut url = start;
     for hop in 0..=MAX_REDIRECTS {
-        ensure_public_host(&url).await?;
-        let response = client
+        let (host, addresses) = checked_addresses(&url).await?;
+        // Pinning is a builder option, so each hop builds its client with
+        // the addresses checked above. A literal public IP needs no pin.
+        let hop_client = if addresses.len() == 1 && addresses[0].ip().to_string() == host {
+            client.clone()
+        } else {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(180))
+                .user_agent(concat!("Lumora/", env!("CARGO_PKG_VERSION")))
+                .resolve_to_addrs(&host, &addresses)
+                .build()
+                .map_err(|err| format!("download: {err}"))?
+        };
+        let response = hop_client
             .get(url.clone())
             .send()
             .await
@@ -163,17 +174,16 @@ async fn fetch(start: reqwest::Url) -> Result<reqwest::Response, String> {
 }
 
 /// True for addresses that no download may reach: loopback, private,
-/// link-local, multicast, unspecified, and the IPv6 unique-local range.
+/// link-local, multicast, unspecified, the IPv6 unique-local range, the
+/// IPv4-mapped IPv6 forms of any of those, and the 100.64.0.0/10
+/// carrier-grade NAT range (routers and other local gear live there).
 fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
     match ip {
-        std::net::IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-        }
+        std::net::IpAddr::V4(v4) => is_disallowed_v4(v4),
         std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_disallowed_v4(v4);
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -183,32 +193,45 @@ fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
-/// Reject the request when the host name resolves to a private address.
-/// A name such as `localhost.example.com` or a rebinding name fails here.
-async fn ensure_public_host(url: &reqwest::Url) -> Result<(), String> {
+fn is_disallowed_v4(v4: std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_multicast()
+        // 100.64.0.0/10 shared address space.
+        || (o[0] == 100 && (o[1] & 0xc0) == 0x40)
+}
+
+/// Resolve the host once, reject when any answer is not public, and hand
+/// back the checked addresses. `fetch` pins these into the client with
+/// `resolve_to_addrs`, so the connection uses exactly the addresses that
+/// were checked here: a DNS answer that flips to a local address between
+/// the check and the connect (rebinding) can no longer reach the machine.
+/// The Host header and TLS SNI still come from the URL, unchanged.
+async fn checked_addresses(
+    url: &reqwest::Url,
+) -> Result<(String, Vec<std::net::SocketAddr>), String> {
     let host = url
         .host_str()
         .ok_or_else(|| "url: the link has no host".to_owned())?;
-    if host.parse::<std::net::IpAddr>().is_ok() {
-        // validate_url already rejected a private literal.
-        return Ok(());
-    }
     let port = url.port_or_known_default().unwrap_or(443);
-    let addresses = tokio::net::lookup_host((host, port))
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        // validate_url already rejected a private literal.
+        return Ok((host.to_owned(), vec![std::net::SocketAddr::new(ip, port)]));
+    }
+    let addresses: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
         .await
-        .map_err(|err| format!("url: cannot resolve {host}: {err}"))?;
-    let mut seen = false;
-    for address in addresses {
-        seen = true;
-        if is_disallowed_ip(address.ip()) {
-            return Err("url: the host resolves to a local or private address".to_owned());
-        }
+        .map_err(|err| format!("url: cannot resolve {host}: {err}"))?
+        .collect();
+    if addresses.is_empty() {
+        return Err(format!("url: {host} did not resolve"));
     }
-    if seen {
-        Ok(())
-    } else {
-        Err(format!("url: {host} did not resolve"))
+    if addresses.iter().any(|addr| is_disallowed_ip(addr.ip())) {
+        return Err("url: the host resolves to a local or private address".to_owned());
     }
+    Ok((host.to_owned(), addresses))
 }
 
 fn validate_url(raw: &str) -> Result<reqwest::Url, String> {
@@ -311,18 +334,32 @@ fn stem_from(path: &str) -> String {
     }
 }
 
-fn unique_path(directory: &Path, stem: &str, extension: &str) -> PathBuf {
-    let first = directory.join(format!("{stem}.{extension}"));
-    if !first.exists() {
-        return first;
-    }
-    for index in 2..10_000 {
-        let candidate = directory.join(format!("{stem}-{index}.{extension}"));
-        if !candidate.exists() {
-            return candidate;
+/// Create the destination with `create_new`, walking to the next name
+/// when one is taken. Checking `exists()` first and creating later would
+/// let a pre-planted symlink at that name redirect the download onto its
+/// target; `create_new` refuses instead.
+fn create_unique(directory: &Path, stem: &str, extension: &str) -> Result<(PathBuf, File), String> {
+    for index in 0..10_000u32 {
+        let name = if index == 0 {
+            format!("{stem}.{extension}")
+        } else {
+            format!("{stem}-{}.{extension}", index + 1)
+        };
+        let candidate = directory.join(name);
+        match File::options()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => return Ok((candidate, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(format!("{}: {err}", candidate.display())),
         }
     }
-    directory.join(format!("{stem}-{}.{extension}", std::process::id()))
+    Err(format!(
+        "{}: too many files with this name",
+        directory.display()
+    ))
 }
 
 fn import_dir() -> Result<PathBuf, String> {
@@ -334,4 +371,86 @@ fn import_dir() -> Result<PathBuf, String> {
     // One fixed folder on every platform, so the path in the UI is the path
     // the file lands in.
     Ok(home.join("Pictures").join("Lumora").join("Imports"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn mapped_and_cgnat_addresses_are_disallowed() {
+        let cases = [IpAddr::V6(Ipv6Addr::from([
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0xffff,
+            0x7f00_0001_u32 as u16,
+        ]))];
+        let _ = cases;
+        // ::ffff:127.0.0.1 and friends
+        assert!(is_disallowed_ip("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(is_disallowed_ip("::ffff:10.0.0.1".parse().unwrap()));
+        assert!(is_disallowed_ip("::ffff:192.168.1.1".parse().unwrap()));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1))));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(
+            100, 127, 255, 254
+        ))));
+        assert!(is_disallowed_ip("::ffff:100.64.0.1".parse().unwrap()));
+        // public stays allowed, including just outside the CGNAT block
+        assert!(!is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(100, 63, 0, 1))));
+        assert!(!is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(100, 128, 0, 1))));
+        assert!(!is_disallowed_ip("8.8.8.8".parse().unwrap()));
+        assert!(!is_disallowed_ip("::ffff:8.8.8.8".parse().unwrap()));
+        assert!(!is_disallowed_ip("2606:4700:4700::1111".parse().unwrap()));
+        assert!(is_disallowed_ip("fe80::1".parse().unwrap()));
+        assert!(is_disallowed_ip("fd00::1".parse().unwrap()));
+        assert!(validate_url("http://[::ffff:127.0.0.1]/x.png").is_err());
+        assert!(validate_url("http://100.64.0.1/x.png").is_err());
+    }
+
+    #[test]
+    fn create_unique_refuses_an_existing_name() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumora-import-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).expect("dir");
+        // a symlink planted at the first name must not be followed
+        let target = dir.join("outside.txt");
+        fs::write(&target, b"keep").expect("target");
+        let planted = dir.join("wallpaper.png");
+        let link_ok = {
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(&target, &planted).is_ok()
+            }
+            #[cfg(windows)]
+            {
+                // Unprivileged Windows refuses symlink creation; a plain
+                // file at the same name still exercises the walk-on.
+                std::os::windows::fs::symlink_file(&target, &planted)
+                    .or_else(|_| fs::write(&planted, b"keep"))
+                    .is_ok()
+            }
+            #[cfg(not(any(unix, windows)))]
+            {
+                fs::write(&planted, b"keep").is_ok()
+            }
+        };
+        assert!(link_ok, "plant the first name");
+        let (path, mut file) = create_unique(&dir, "wallpaper", "png").expect("create");
+        assert_ne!(path, dir.join("wallpaper.png"));
+        file.write_all(b"new").expect("write");
+        drop(file);
+        assert_eq!(fs::read(&target).expect("target"), b"keep");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

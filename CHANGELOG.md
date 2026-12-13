@@ -6,6 +6,68 @@ Lumora uses a two-part version: `0.1.x` is a patch line.
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-13
+
+Security and robustness patch from a full code audit. No new features, no
+daemon/IPC wire changes beyond the frame size guard below.
+
+### Security (P0)
+
+- Web wallpapers can no longer navigate to other local servers: the
+  navigation filter now compares the URL origin (scheme + host + port)
+  against the wallpaper's own origins, plus the exact origin of this
+  daemon's local video server when the project declares one. The old
+  blanket `http://127.0.0.1:` allowance is gone.
+- The Linux local video server now requires a random per-process token in
+  the URL and a loopback `Host` header, sends a Content Security Policy on
+  every response, and caps concurrent request threads.
+- The Tauri asset protocol scope no longer covers the whole home folder
+  (or `/tmp`). It covers Pictures, Video, and the usual wallpaper folders;
+  a folder the user picks in the Library is allowed at runtime for that
+  folder only (`allow_media_path`, also remembered across restarts).
+- URL imports pin the exact DNSCrypt-checked addresses
+  (`resolve_to_addrs`) instead of resolving twice, closing the DNS
+  rebinding gap. IPv4-mapped IPv6 forms (`::ffff:127.0.0.1`) and the
+  100.64.0.0/10 carrier-grade NAT range are now rejected too.
+
+### Fixed (P1)
+
+- `FrameDecoder::push` caps the buffered total at one maximum frame plus
+  its header and errors immediately, so a misbehaving peer cannot grow
+  the receive buffer without bound before `next_payload` is called.
+- Image preview decoding (`inspect_image`, `preview_file`, package
+  thumbnails) uses the same capped decoder everywhere: 32 MiB allocation
+  and 16384x16384 dimension limits, matching the library thumbnail path.
+- Webview profile directories are random, created exclusively with
+  owner-only permissions (0700 on Unix), and cleanup refuses to delete
+  anything that is not a real directory (no symlink following).
+- The wallpaper file protocol serves `Range` requests for files inside
+  wallpaper folders and packages (206 slices instead of whole files),
+  and fallback/error responses carry the same CSP and CORS headers as
+  normal ones.
+
+### Fixed (P2)
+
+- The daemon supervisor spawns at most once per ensure cycle even when a
+  stale daemon answers, waits for the old socket to go quiet before
+  spawning the replacement, and compares exe paths after canonicalizing
+  (8.3 names and symlinks no longer misjudge).
+- On Linux, an unreachable GNOME Shell extension check is now treated as
+  "not ready" (with a log warning and a clear status message) instead of
+  silently assuming it is ready.
+- Saved manager settings are validated field by field on load: a value of
+  the wrong type or out of range falls back to that field's default.
+- The generated video page clamps a non-finite or out-of-range playback
+  rate to 1.0 instead of embedding it raw into the page script.
+- URL import file creation uses `create_new`, so a pre-planted symlink
+  at the destination name can no longer redirect the download.
+
+### Changed (P3)
+
+- GitHub Actions are pinned to commit SHAs (Dependabot keeps them current).
+- CI now also runs the `lumora` (manager) library tests and a non-blocking
+  `cargo audit` advisory step.
+
 ## [0.1.8] - 2026-12-13
 
 ### Changed

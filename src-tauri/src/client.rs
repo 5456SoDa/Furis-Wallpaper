@@ -434,7 +434,7 @@ mod tests {
         loop {
             let read = stream.read(&mut buf).await.expect("server read");
             assert!(read > 0, "client closed before a frame");
-            decoder.push(&buf[..read]);
+            decoder.push(&buf[..read]).expect("push frame");
             if let Some(payload) = decoder.next_payload().expect("frame") {
                 return payload;
             }

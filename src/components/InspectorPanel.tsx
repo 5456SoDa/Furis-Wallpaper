@@ -1,4 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { allowMediaPath } from "../api";
 import { useEffect, useState } from "react";
 import type { ManagerSettings, SavedWallpaper } from "../settings";
 import { t, type TranslationKey } from "../i18n";
@@ -74,6 +75,7 @@ export function InspectorPanel({
 
   let assetUrl: string | null = null;
   if (!mediaFailed && (inspection.kind === "video" || (inspection.kind === "image" && !inspection.preview_data_url))) {
+    allowMediaPath(inspection.path).catch(() => {});
     try {
       assetUrl = convertFileSrc(inspection.path);
     } catch {

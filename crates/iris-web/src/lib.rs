@@ -294,7 +294,7 @@ mod tests {
         assert!(SHIM.contains("applyGeneralProperties"));
         assert!(SHIM.contains("window.iris"));
         assert!(SHIM.contains("window.ipc.postMessage"));
-        assert!(SHIM.contains("0.1.8"));
+        assert!(SHIM.contains("0.1.9"));
     }
 
     #[test]
@@ -313,6 +313,7 @@ mod tests {
             properties: serde_json::json!({}),
             general: serde_json::Value::Null,
             root: Arc::new(AssetRoot::directory(&dir).expect("root")),
+            allowed_origins: Vec::new(),
             video: None,
         };
         let instance = WebWallpaperInstance::open(

@@ -12,6 +12,10 @@ import type {
   PlaylistStatus,
 } from "./types";
 
+export function allowMediaPath(path: string): Promise<void> {
+  return invoke("allow_media_path", { path });
+}
+
 export function errorText(err: unknown): string {
   if (typeof err === "string") return err;
   if (err instanceof Error && err.message) return err.message;

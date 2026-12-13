@@ -172,8 +172,8 @@ impl AssetRoot {
     fn lookup(&self, uri: &str, range: Option<&str>) -> Result<LoadedFile, Miss> {
         let relative = request_relative(uri)?;
         match self {
-            Self::Directory(root) => read_inside(root, &relative),
-            Self::Archive(package) => read_archive(package, &relative),
+            Self::Directory(root) => read_inside(root, &relative, range),
+            Self::Archive(package) => read_archive(package, &relative, range),
             Self::SingleFile(path) => read_single(path, &relative, range),
         }
     }
@@ -278,7 +278,41 @@ fn has_drive_prefix(path: &str) -> bool {
     bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic()
 }
 
-fn read_inside(root: &Path, relative: &str) -> Result<LoadedFile, Miss> {
+/// Bytes of one already-checked file, or the requested slice of it.
+///
+/// Without a range the whole file is read (capped at `MAX_ASSET_BYTES`).
+/// With one, only the slice lands in memory, like `read_single`, so a
+/// video inside a web folder streams instead of loading whole.
+fn slice_or_whole(mut file: fs::File, len: u64, range: Option<&str>) -> Result<LoadedFile, Miss> {
+    match range.and_then(|spec| byte_range(spec, len)) {
+        Some((start, end)) => {
+            file.seek(SeekFrom::Start(start))
+                .map_err(|err| Miss::Io(err.to_string()))?;
+            let count = usize::try_from(end - start + 1).unwrap_or(usize::MAX);
+            let mut bytes = vec![0u8; count];
+            file.read_exact(&mut bytes)
+                .map_err(|err| Miss::Io(err.to_string()))?;
+            Ok(LoadedFile {
+                mime: "",
+                bytes,
+                range: Some((start, end, len)),
+            })
+        }
+        None if range.is_some() => Err(Miss::RangeNotSatisfiable { len }),
+        None => {
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)
+                .map_err(|err| Miss::Io(err.to_string()))?;
+            Ok(LoadedFile {
+                mime: "",
+                bytes,
+                range: None,
+            })
+        }
+    }
+}
+
+fn read_inside(root: &Path, relative: &str, range: Option<&str>) -> Result<LoadedFile, Miss> {
     let candidate = root.join(relative);
     let canon = match candidate.canonicalize() {
         Ok(path) => path,
@@ -299,26 +333,37 @@ fn read_inside(root: &Path, relative: &str) -> Result<LoadedFile, Miss> {
     if meta.len() > MAX_ASSET_BYTES {
         return Err(Miss::Io("asset exceeds 256 MiB".to_owned()));
     }
-    let bytes = fs::read(&canon).map_err(|err| Miss::Io(err.to_string()))?;
-    Ok(LoadedFile {
-        mime: mime_of(relative),
-        bytes,
-        range: None,
-    })
+    let file = fs::File::open(&canon).map_err(|err| Miss::Io(err.to_string()))?;
+    let mut loaded = slice_or_whole(file, meta.len(), range)?;
+    loaded.mime = mime_of(relative);
+    Ok(loaded)
 }
 
-fn read_archive(package: &Package, relative: &str) -> Result<LoadedFile, Miss> {
+fn read_archive(
+    package: &Package,
+    relative: &str,
+    range: Option<&str>,
+) -> Result<LoadedFile, Miss> {
     let Some(bytes) = package.get(relative) else {
         return Err(Miss::Missing);
     };
     if bytes.len() as u64 > MAX_ASSET_BYTES {
         return Err(Miss::Io("asset exceeds 256 MiB".to_owned()));
     }
-    Ok(LoadedFile {
-        mime: mime_of(relative),
-        bytes: bytes.to_vec(),
-        range: None,
-    })
+    let len = bytes.len() as u64;
+    match range.and_then(|spec| byte_range(spec, len)) {
+        Some((start, end)) => Ok(LoadedFile {
+            mime: mime_of(relative),
+            bytes: bytes[start as usize..=end as usize].to_vec(),
+            range: Some((start, end, len)),
+        }),
+        None if range.is_some() => Err(Miss::RangeNotSatisfiable { len }),
+        None => Ok(LoadedFile {
+            mime: mime_of(relative),
+            bytes: bytes.to_vec(),
+            range: None,
+        }),
+    }
 }
 
 const MAX_VIDEO_BYTES: u64 = 512 * 1024 * 1024;
@@ -513,8 +558,23 @@ fn response_extra(
     }
     match builder.body(Cow::Owned(body)) {
         Ok(response) => response,
+        Err(_) => fallback_response(),
+    }
+}
+
+/// Last-resort 500 when even the response builder fails. It still carries
+/// the same CSP and CORS headers, so a broken response can never become
+/// a page that loads network content.
+fn fallback_response() -> Response<Cow<'static, [u8]>> {
+    match Response::builder()
+        .status(StatusCode::INTERNAL_SERVER_ERROR)
+        .header(CONTENT_TYPE, "text/plain")
+        .header(CONTENT_SECURITY_POLICY, WALLPAPER_CSP)
+        .header(ACCESS_CONTROL_ALLOW_ORIGIN, "iris://wallpaper")
+        .body(Cow::Owned(Vec::new()))
+    {
+        Ok(response) => response,
         Err(_) => Response::builder()
-            .status(StatusCode::INTERNAL_SERVER_ERROR)
             .body(Cow::Owned(Vec::new()))
             .unwrap_or_else(|_| Response::new(Cow::Owned(Vec::new()))),
     }
@@ -529,10 +589,7 @@ fn response(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Cow<'stat
         .body(Cow::Owned(body))
     {
         Ok(response) => response,
-        Err(_) => Response::builder()
-            .status(StatusCode::INTERNAL_SERVER_ERROR)
-            .body(Cow::Owned(Vec::new()))
-            .unwrap_or_else(|_| Response::new(Cow::Owned(Vec::new()))),
+        Err(_) => fallback_response(),
     }
 }
 
@@ -736,6 +793,42 @@ mod tests {
         assert!(byte_range("bytes=0-1,3-4", 1000).is_none());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn directory_and_archive_serve_ranges() {
+        let root = scratch("range");
+        fs::write(root.join("index.html"), b"<html>ok</html>").expect("html");
+        fs::write(root.join("clip.mp4"), b"0123456789abcdef").expect("clip");
+        let asset = AssetRoot::directory(&root).expect("root");
+        let part = asset.respond_with_range("iris://wallpaper/clip.mp4", Some("bytes=2-5"));
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.body().as_ref(), b"2345");
+        assert_eq!(
+            part.headers()
+                .get(CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes 2-5/16")
+        );
+        let beyond = asset.respond_with_range("iris://wallpaper/clip.mp4", Some("bytes=99-100"));
+        assert_eq!(beyond.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        // error answers carry the same CSP and CORS headers as normal ones
+        for response in [&part, &beyond] {
+            let csp = response
+                .headers()
+                .get(CONTENT_SECURITY_POLICY)
+                .and_then(|v| v.to_str().ok())
+                .expect("csp");
+            assert!(csp.contains("default-src 'none'"), "{csp}");
+            assert_eq!(
+                response
+                    .headers()
+                    .get(ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .and_then(|v| v.to_str().ok()),
+                Some("iris://wallpaper")
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

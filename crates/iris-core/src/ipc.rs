@@ -787,8 +787,25 @@ impl FrameDecoder {
     }
 
     /// Append bytes read from the socket.
-    pub fn push(&mut self, bytes: &[u8]) {
+    ///
+    /// The buffered total is capped at one maximum frame plus its header.
+    /// A peer that keeps sending without the caller asking for a payload
+    /// gets an error here instead of growing this buffer without bound;
+    /// the caller should drop the connection after that.
+    pub fn push(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let total = self.buf.len().saturating_add(bytes.len());
+        let cap = usize::try_from(MAX_FRAME_BYTES)
+            .unwrap_or(usize::MAX)
+            .saturating_add(4);
+        if total > cap {
+            self.buf.clear();
+            return Err(Error::FrameTooLarge {
+                len: u32::try_from(total).unwrap_or(u32::MAX),
+                max: MAX_FRAME_BYTES,
+            });
+        }
         self.buf.extend_from_slice(bytes);
+        Ok(())
     }
 
     /// Take the next complete payload.
@@ -1000,9 +1017,9 @@ mod tests {
         let frame = must(request.to_frame());
         let mut decoder = FrameDecoder::new();
         let split = frame.len() / 2;
-        decoder.push(&frame[..split]);
+        must(decoder.push(&frame[..split]));
         assert!(must(decoder.next_payload()).is_none());
-        decoder.push(&frame[split..]);
+        must(decoder.push(&frame[split..]));
         let payload = must(decoder.next_payload()).expect("complete frame");
         assert!(must(decoder.next_payload()).is_none());
         let parsed = must(IpcRequest::from_payload(&payload));
@@ -1109,9 +1126,22 @@ mod tests {
     #[test]
     fn oversized_frame_header_fails_before_the_body_arrives() {
         let mut decoder = FrameDecoder::new();
-        decoder.push(&u32::MAX.to_le_bytes());
+        must(decoder.push(&u32::MAX.to_le_bytes()));
         assert!(matches!(
             decoder.next_payload(),
+            Err(Error::FrameTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn push_rejects_a_buffer_over_the_frame_cap_without_next_payload() {
+        let mut decoder = FrameDecoder::new();
+        let chunk = vec![0u8; 1024 * 1024];
+        for _ in 0..16 {
+            must(decoder.push(&chunk));
+        }
+        assert!(matches!(
+            decoder.push(&chunk),
             Err(Error::FrameTooLarge { .. })
         ));
     }

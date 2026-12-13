@@ -27,6 +27,11 @@ pub struct WebProject {
     pub root: Arc<AssetRoot>,
     /// Generated-page playback settings, when this is a loose video file.
     pub video: Option<VideoPageSettings>,
+    /// Extra `scheme://host[:port]` origins this project may navigate to,
+    /// beyond the built-in `iris://wallpaper` and its platform forms.
+    /// A local video server project sets exactly its own origin here, so
+    /// the navigation filter never waves traffic to another local port.
+    pub allowed_origins: Vec<String>,
 }
 
 /// `Some` when `path` is a web project or a directory whose document is `index.html`.
@@ -79,6 +84,7 @@ pub fn video_file_project(
         properties: serde_json::json!({}),
         general: Value::Null,
         root: Arc::new(AssetRoot::single_file(path)?),
+        allowed_origins: Vec::new(),
         video: Some(settings.unwrap_or(VideoPageSettings {
             scale: "fill",
             looping: true,
@@ -101,6 +107,7 @@ fn detect_package(path: &Path) -> Result<Option<WebProject>, Error> {
         properties: user_properties(&project),
         general: general_block(&project),
         video: None,
+        allowed_origins: Vec::new(),
         root: Arc::new(AssetRoot::Archive(package)),
     }))
 }
@@ -125,6 +132,7 @@ fn detect_directory(dir: &Path) -> Result<Option<WebProject>, Error> {
             properties: serde_json::json!({}),
             general: Value::Null,
             video: None,
+            allowed_origins: Vec::new(),
             root: Arc::new(root),
         }));
     }
@@ -138,6 +146,7 @@ fn finish_dir(dir: &Path, project: &Project) -> Result<WebProject, Error> {
         properties: user_properties(project),
         general: general_block(project),
         video: None,
+        allowed_origins: Vec::new(),
         root: Arc::new(root),
     })
 }

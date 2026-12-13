@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import {
+  allowMediaPath,
   defaultLibraryPath,
   errorText,
   inspectPackage,
@@ -275,6 +276,12 @@ export function LibraryView({
       try {
         const resolvedPath = targetPath.trim() || (await defaultLibraryPath());
         const listing = await listLibrary(resolvedPath);
+        // Let the asset protocol read this exact folder (video thumbs,
+        // inspector media). Outside the user-picked folder, the static
+        // scope in tauri.conf.json still applies.
+        allowMediaPath(listing.path).catch(() => {
+          // Preview falls back to the type icon / data URL; listing works.
+        });
         setFolder(listing.path);
         setPathInput(listing.path);
         setParentFolder(listing.parent);

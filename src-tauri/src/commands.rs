@@ -271,13 +271,91 @@ fn thumb_for(path: &Path, file_cap: u64) -> Option<String> {
     encode_data_url(&image)
 }
 
+/// Limits for every preview decode: 32 MiB of decoder allocations and a
+/// 16384x16384 dimension ceiling. A tiny file whose header claims a giant
+/// canvas (a decompression bomb) fails here instead of eating the
+/// manager's memory; the 32 MiB file-size check alone cannot stop that.
+fn preview_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits
+}
+
 fn decode_capped(path: &Path) -> Option<image::DynamicImage> {
     let mut reader = image::ImageReader::open(path).ok()?;
     reader = reader.with_guessed_format().ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(32 * 1024 * 1024);
-    reader.limits(limits);
+    reader.limits(preview_limits());
     reader.decode().ok()
+}
+
+/// Allow the asset protocol to read one folder the user picked (or one
+/// file). The static scope in tauri.conf.json covers Pictures and Video;
+/// a folder elsewhere (an external drive, a custom downloads pile) is
+/// added here, only for the path the user actually opened in the library,
+/// and only when it exists. Nothing outside the chosen folder is exposed.
+#[tauri::command]
+pub fn allow_media_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    use tauri::Manager;
+    let candidate = PathBuf::from(path.trim());
+    if candidate.as_os_str().is_empty() {
+        return Err("path is empty".to_owned());
+    }
+    let resolved = fs::canonicalize(&candidate).unwrap_or(candidate);
+    if resolved.is_dir() {
+        // Remember for the next startup's static-ish allow.
+        if let Some(parent) = saved_settings_path().parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(saved_settings_path(), resolved.display().to_string());
+    }
+    let scope = app.asset_protocol_scope();
+    if resolved.is_dir() {
+        scope
+            .allow_directory(&resolved, true)
+            .map_err(|err| format!("asset scope: {err}"))?;
+    } else if resolved.is_file() {
+        scope
+            .allow_file(&resolved)
+            .map_err(|err| format!("asset scope: {err}"))?;
+    }
+    Ok(())
+}
+
+/// At startup, allow the saved library folder (if any) under the asset
+/// protocol. Best-effort: a missing folder is simply not allowed yet.
+pub(crate) fn allow_saved_library(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Some(path) = saved_library_candidate() else {
+        return;
+    };
+    let resolved = fs::canonicalize(&path).unwrap_or(path);
+    if resolved.is_dir() {
+        let _ = app.asset_protocol_scope().allow_directory(&resolved, true);
+    }
+}
+
+fn saved_library_candidate() -> Option<PathBuf> {
+    let raw = fs::read_to_string(saved_settings_path()).ok()?;
+    let path = raw.trim();
+    if path.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(path))
+    }
+}
+
+fn saved_settings_path() -> PathBuf {
+    // The manager stores settings in webview localStorage; this file is
+    // only a startup hint written by allow_media_path when a folder is
+    // picked. Missing file = no hint, which is the common first run.
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("iris").join("library-folder.txt")
 }
 
 /// Folder the library should open when the user has not chosen one.
@@ -525,8 +603,7 @@ fn preview_file(root: &Path, relative: &str) -> Option<String> {
 }
 
 fn decode_file(path: &Path) -> Option<image::DynamicImage> {
-    let reader = image::ImageReader::open(path).ok()?;
-    reader.with_guessed_format().ok()?.decode().ok()
+    decode_capped(path)
 }
 
 fn decode_preview_bytes(name: &str, bytes: &[u8]) -> Option<image::DynamicImage> {
@@ -537,7 +614,11 @@ fn decode_preview_bytes(name: &str, bytes: &[u8]) -> Option<image::DynamicImage>
     if extension.as_deref() == Some("tex") || bytes.starts_with(b"TEXV") {
         decode_tex(bytes)
     } else {
-        image::load_from_memory(bytes).ok()
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()?;
+        reader.limits(preview_limits());
+        reader.decode().ok()
     }
 }
 
@@ -1100,6 +1181,29 @@ mod tests {
         assert!(inspection.preview_data_url.is_none());
         assert!(inspection.description.contains("daemon"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn giant_header_image_is_refused_by_the_decode_limits() {
+        // PNG IHDR claiming 60000x60000: decode must fail fast, not allocate.
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+            png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            png.extend_from_slice(kind);
+            png.extend_from_slice(data);
+            // CRC not verified before IHDR limits: zero is fine here.
+            png.extend_from_slice(&[0, 0, 0, 0]);
+        };
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&60000u32.to_be_bytes());
+        ihdr.extend_from_slice(&60000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+        chunk(b"IHDR", &ihdr);
+        assert!(decode_preview_bytes("bomb.png", &png).is_none());
+        let limits = preview_limits();
+        assert_eq!(limits.max_alloc, Some(32 * 1024 * 1024));
+        assert_eq!(limits.max_image_width, Some(16384));
+        assert_eq!(limits.max_image_height, Some(16384));
     }
 
     #[test]

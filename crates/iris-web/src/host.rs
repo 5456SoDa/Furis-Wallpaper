@@ -23,30 +23,53 @@ use crate::Bounds;
 static SOFTWARE: AtomicBool = AtomicBool::new(false);
 static PROFILE: AtomicU64 = AtomicU64::new(1);
 
+/// `scheme://host[:port]` of a URL, or `None` when it has no authority.
+/// The path, query, and fragment are dropped, so an origin comparison
+/// cannot be fooled by a look-alike suffix in the path.
+fn url_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() {
+        return None;
+    }
+    Some(format!("{scheme}://{authority}"))
+}
+
 /// A web wallpaper may only load its own files. Every other scheme
 /// (`http`, `https`, `file`, `ftp`, `data` beyond the entry page) is denied:
 /// no internet, no local files, no popups, no downloads.
-fn is_wallpaper_url(url: &str) -> bool {
+///
+/// The check is origin-based: the built-in wallpaper origins plus the exact
+/// origins the project declared (`allowed_origins`, for this daemon's own
+/// local video server). A page can therefore never navigate to another
+/// program's server on this machine just by guessing its port.
+fn is_wallpaper_url(url: &str, allowed_origins: &[String]) -> bool {
     // On Windows, wry presents the custom scheme to WebView2 through the
     // http workaround (`http://iris.wallpaper/...`), which is what the
     // navigation handler actually sees; the `iris://` form reaches it on
-    // other platforms. Accept both, and nothing else.
-    url.starts_with("iris://wallpaper/")
-        || url.starts_with("http://iris.wallpaper/")
-        || url.starts_with("https://iris.wallpaper/")
-        || url.starts_with("http://127.0.0.1:")
+    // other platforms. Accept those origins, and nothing else.
+    const WALLPAPER_ORIGINS: [&str; 3] = [
+        "iris://wallpaper",
+        "http://iris.wallpaper",
+        "https://iris.wallpaper",
+    ];
+    let Some(origin) = url_origin(url) else {
+        return false;
+    };
+    WALLPAPER_ORIGINS.iter().any(|own| own == &origin)
+        || allowed_origins.iter().any(|own| own == &origin)
 }
 
 #[cfg(test)]
 mod sandbox_tests {
-    use super::is_wallpaper_url;
+    use super::{is_wallpaper_url, url_origin};
 
     #[test]
     fn only_own_files_pass() {
-        assert!(is_wallpaper_url("iris://wallpaper/index.html"));
-        assert!(is_wallpaper_url("http://iris.wallpaper/index.html"));
-        assert!(is_wallpaper_url("https://iris.wallpaper/index.html"));
-        assert!(is_wallpaper_url("http://127.0.0.1:8765/1/index.html"));
+        let none: &[String] = &[];
+        assert!(is_wallpaper_url("iris://wallpaper/index.html", none));
+        assert!(is_wallpaper_url("http://iris.wallpaper/index.html", none));
+        assert!(is_wallpaper_url("https://iris.wallpaper/index.html", none));
         for url in [
             "https://example.com/x.js",
             "http://example.com/",
@@ -57,9 +80,31 @@ mod sandbox_tests {
             "iris://other/index.html",
             "http://iris.other/index.html",
             "http://iris.wallpaper.evil.com/index.html",
+            "http://127.0.0.1:8765/1/index.html",
         ] {
-            assert!(!is_wallpaper_url(url), "{url}");
+            assert!(!is_wallpaper_url(url, none), "{url}");
         }
+        let own = vec!["http://127.0.0.1:8765".to_owned()];
+        assert!(is_wallpaper_url(
+            "http://127.0.0.1:8765/slot/index.html",
+            &own
+        ));
+        assert!(!is_wallpaper_url(
+            "http://127.0.0.1:9999/slot/index.html",
+            &own
+        ));
+        assert!(!is_wallpaper_url(
+            "http://127.0.0.1:8765@evil.example/x",
+            &own
+        ));
+        assert_eq!(
+            url_origin("http://127.0.0.1:8765/a/b?x=1#y").as_deref(),
+            Some("http://127.0.0.1:8765")
+        );
+        assert_eq!(
+            url_origin("iris://wallpaper/index.html").as_deref(),
+            Some("iris://wallpaper")
+        );
     }
 }
 
@@ -128,7 +173,24 @@ fn same_entry(url: &str, entry: &str) -> bool {
 
 impl Drop for ProfileCleanup {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        remove_profile_dir(&self.0);
+    }
+}
+
+/// Remove a profile directory only when it is a real directory, never a
+/// symlink someone planted in the shared temp folder.
+fn remove_profile_dir(dir: &std::path::Path) {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_dir() => {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        Ok(_) => {
+            tracing::warn!(
+                "webview profile {} is not a directory; leaving it alone",
+                dir.display()
+            );
+        }
+        Err(_) => {}
     }
 }
 
@@ -139,7 +201,7 @@ mod platform {
 
     use gtk::prelude::*;
 
-    use super::{profile_dir, webview_builder};
+    use super::{profile_dir, remove_profile_dir, webview_builder};
     use crate::detect::WebProject;
     use crate::Bounds;
 
@@ -240,6 +302,7 @@ mod platform {
         let mut context = wry::WebContext::new(Some(dir.clone()));
         let root = Arc::clone(&project.root);
         let entry = project.entry_url.clone();
+        let allowed_origins = project.allowed_origins.clone();
         let init = crate::bridge::properties_script(&project.properties, &project.general);
         let init = match (&init, &project.video) {
             (Some(a), Some(v)) => Some(format!(
@@ -255,6 +318,7 @@ mod platform {
             let builder = webview_builder(
                 &mut context,
                 root,
+                allowed_origins,
                 &entry,
                 init.clone(),
                 bounds,
@@ -276,11 +340,11 @@ mod platform {
                 })
             }
             Ok(Err(err)) => {
-                let _ = std::fs::remove_dir_all(&dir);
+                remove_profile_dir(&dir);
                 Err(err)
             }
             Err(_) => {
-                let _ = std::fs::remove_dir_all(&dir);
+                remove_profile_dir(&dir);
                 Err("webview creation panicked".to_owned())
             }
         }
@@ -341,7 +405,7 @@ mod platform {
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
 
-    use super::{profile_dir, webview_builder};
+    use super::{profile_dir, remove_profile_dir, webview_builder};
     use crate::detect::WebProject;
     use crate::Bounds;
 
@@ -437,6 +501,7 @@ mod platform {
         let mut context = wry::WebContext::new(Some(dir.clone()));
         let root = Arc::clone(&project.root);
         let entry = project.entry_url.clone();
+        let allowed_origins = project.allowed_origins.clone();
         let init = crate::bridge::properties_script(&project.properties, &project.general);
         let init = match (&init, &project.video) {
             (Some(a), Some(v)) => Some(format!(
@@ -452,6 +517,7 @@ mod platform {
             let mut builder = webview_builder(
                 &mut context,
                 root,
+                allowed_origins,
                 &entry,
                 init.clone(),
                 bounds,
@@ -503,11 +569,11 @@ mod platform {
                 })
             }
             Ok(Err(err)) => {
-                let _ = std::fs::remove_dir_all(&dir);
+                remove_profile_dir(&dir);
                 Err(err)
             }
             Err(_) => {
-                let _ = std::fs::remove_dir_all(&dir);
+                remove_profile_dir(&dir);
                 Err("webview creation panicked".to_owned())
             }
         }
@@ -578,19 +644,47 @@ mod platform {
 pub(crate) use platform::{open, pump, Host};
 
 fn profile_dir() -> Result<PathBuf, String> {
-    let id = PROFILE.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("iris-webview-{id}-{nanos}"));
-    std::fs::create_dir_all(&dir).map_err(|err| format!("webview profile: {err}"))?;
-    Ok(dir)
+    // Random name, created exclusively, owner-only on Unix. A predictable
+    // name in the shared temp folder would let another local user plant
+    // a symlink there and redirect the profile (and its cleanup) elsewhere.
+    for _ in 0..64 {
+        let id = PROFILE.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let mut state = nanos
+            ^ u128::from(id).wrapping_mul(0x9e37_79b9_7f4a_7c15_9e37_79b9_7f4a_7c15)
+            ^ u128::from(std::process::id()).wrapping_mul(0x2545_f491_4f6c_dd1d);
+        let mut suffix = String::with_capacity(32);
+        for _ in 0..2 {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            let value = state.wrapping_mul(0x2545_f491_4f6c_dd1d2545_f491);
+            suffix.push_str(&format!("{value:016x}"));
+        }
+        let dir = std::env::temp_dir().join(format!("iris-webview-{suffix}"));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+                }
+                return Ok(dir);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(format!("webview profile: {err}")),
+        }
+    }
+    Err("webview profile: could not create a unique directory".to_owned())
 }
 
 fn webview_builder<'a>(
     context: &'a mut wry::WebContext,
     root: Arc<AssetRoot>,
+    allowed_origins: Vec<String>,
     entry: &str,
     init: Option<String>,
     bounds: Bounds,
@@ -603,6 +697,7 @@ fn webview_builder<'a>(
     let page_entry = entry.clone();
     let proto_entry = entry.clone();
     let proto_load = load.clone();
+    let nav_origins = allowed_origins;
     let mut builder = wry::WebViewBuilder::new_with_web_context(context)
         .with_initialization_script(crate::SHIM)
         .with_custom_protocol(SCHEME.to_owned(), move |_id, request| {
@@ -624,7 +719,7 @@ fn webview_builder<'a>(
             response
         })
         .with_navigation_handler(move |url: String| {
-            let ok = is_wallpaper_url(&url);
+            let ok = is_wallpaper_url(&url, &nav_origins);
             tracing::info!("web wallpaper navigation: {url} allowed={ok}");
             if !ok && same_entry(&url, &nav_entry) {
                 nav_load.mark_denied();
