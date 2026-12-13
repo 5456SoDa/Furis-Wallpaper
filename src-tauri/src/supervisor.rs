@@ -290,6 +290,10 @@ mod tests {
         assert!(!daemon_is_current_with("", Some(&sibling)));
     }
 
+    // Windows-path semantics (drive letters, case-insensitive compare,
+    // backslash separators) only exist on Windows; on Linux the same
+    // strings are just relative names, so this case runs there only.
+    #[cfg(windows)]
     #[test]
     fn only_the_sibling_exe_passes() {
         let sibling = PathBuf::from("C:/apps/iris/lumora-daemon.exe");
@@ -305,6 +309,15 @@ mod tests {
             "C:/Program Files/iris/lumora-daemon.exe",
             Some(&sibling)
         ));
+    }
+
+    #[test]
+    fn identical_paths_pass_on_this_platform() {
+        let sibling = std::env::current_exe().expect("current exe");
+        let text = sibling.display().to_string();
+        assert!(daemon_is_current_with(&text, Some(&sibling)));
+        let other = sibling.with_file_name("some-other-daemon");
+        assert!(!daemon_is_current_with(&text, Some(&other)));
     }
 
     #[cfg(unix)]
