@@ -15,6 +15,7 @@ interface TopBarProps {
   onApply: () => void;
   onOpenMobileNav: () => void;
   onOpenDisplays: () => void;
+  onSearchFocus: () => void;
   language: Language;
 }
 
@@ -37,6 +38,7 @@ export function TopBar({
   onApply,
   onOpenMobileNav,
   onOpenDisplays,
+  onSearchFocus,
   language,
 }: TopBarProps) {
   const meta = pageTitles[page];
@@ -45,7 +47,7 @@ export function TopBar({
   const ramPct = telemetry ? Math.round(telemetry.ram_fraction * 100) : null;
 
   return (
-    <header className="glass-chrome flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4 lg:px-6">
+    <header style={{ height: "var(--topbar-h)" }} className="glass-chrome flex shrink-0 items-center justify-between gap-3 px-4 lg:px-6">
       <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
@@ -59,10 +61,18 @@ export function TopBar({
           <h1 className="truncate text-base font-semibold tracking-tight text-foreground">
             {t(language, meta.title)}
           </h1>
-          <p className="hidden truncate text-xs text-muted-foreground sm:block">
-            {t(language, meta.hint)}
-          </p>
+                    <p className="hidden truncate text-xs text-muted-foreground sm:block">{t(language, meta.hint)}</p>
         </div>
+        {page === "library" ? (
+          <button
+            type="button"
+            onClick={onSearchFocus}
+            className="hidden h-[34px] w-44 items-center justify-between gap-2 rounded-[var(--radius-md)] bg-surface-2 px-3 text-xs text-muted-foreground hover:text-foreground md:inline-flex lg:w-56"
+          >
+            <span className="truncate">{t(language, "lib.searchPlaceholder")}</span>
+            <kbd className="rounded border border-border bg-card px-1 font-mono text-[10px] leading-4">Ctrl K</kbd>
+          </button>
+        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-2.5">

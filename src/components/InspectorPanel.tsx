@@ -9,6 +9,7 @@ import {
   IconChevronDown,
   IconChevronUp,
   IconCopy,
+  IconClose,
   IconKind,
   IconPlay,
   IconPlus,
@@ -30,6 +31,7 @@ interface InspectorPanelProps {
   inPlaylist: boolean;
   onToggleFavorite: (item: SavedWallpaper) => void;
   onAddToPlaylist: (item: SavedWallpaper) => void;
+  onClose?: () => void;
 }
 
 const scaleOptions: { value: ScaleMode; labelKey: TranslationKey }[] = [
@@ -51,6 +53,7 @@ export function InspectorPanel({
   inPlaylist,
   onToggleFavorite,
   onAddToPlaylist,
+  onClose,
 }: InspectorPanelProps) {
   const [copied, setCopied] = useState(false);
   const [tuningOpen, setTuningOpen] = useState(true);
@@ -60,35 +63,7 @@ export function InspectorPanel({
     setMediaFailed(false);
   }, [inspection?.path]);
 
-  if (!inspection) {
-    return (
-      <aside
-        aria-label={t(settings.language, "insp.aria")}
-        className="glass-panel rounded-[var(--radius-lg)] border p-5"
-      >
-        <div className="flex aspect-video max-h-56 flex-col items-center justify-center rounded-[var(--radius-md)] border border-dashed border-border bg-surface-2/50 p-4 text-center">
-          <p className="text-sm font-medium text-foreground">{t(settings.language, "insp.none")}</p>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            {t(settings.language, "insp.noneHint")}
-          </p>
-        </div>
-        <div className="mt-4 space-y-2 border-t border-border pt-4 text-xs text-muted-foreground">
-          <div className="flex items-center justify-between">
-            <span>{t(settings.language, "insp.targetDisplay")}</span>
-            <span className="font-medium text-foreground">{targetLabel(scope, settings.language)}</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span>{t(settings.language, "insp.scaleMode")}</span>
-            <span className="font-medium capitalize text-foreground">{settings.scale}</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span>{t(settings.language, "insp.playbackSpeed")}</span>
-            <span className="tabular-nums font-medium text-foreground">{settings.rate}×</span>
-          </div>
-        </div>
-      </aside>
-    );
-  }
+  if (!inspection) return null;
 
   const playable = isPlayableKind(inspection.kind);
   const savedItem: SavedWallpaper = {
@@ -120,8 +95,16 @@ export function InspectorPanel({
   return (
     <aside
       aria-label={t(settings.language, "insp.aria2")}
-      className="glass-panel overflow-hidden rounded-[var(--radius-lg)] border"
+      className="drawer-in glass-panel flex h-full flex-col overflow-y-auto rounded-l-[12px] shadow-[var(--shadow-overlay)]"
     >
+      <div className="flex items-center justify-between px-4 py-3">
+        <p className="text-sm font-semibold text-foreground">{t(settings.language, "insp.aria2")}</p>
+        {onClose ? (
+          <button type="button" aria-label={t(settings.language, "onboard.skip")} onClick={onClose} className="flex size-8 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-surface-2 hover:text-foreground">
+            <IconClose size={16} />
+          </button>
+        ) : null}
+      </div>
       <div className="relative aspect-video w-full overflow-hidden bg-surface-2/80">
         {inspection.preview_data_url ? (
           <img
@@ -155,7 +138,7 @@ export function InspectorPanel({
         )}
 
         {isActiveOnScope ? (
-          <span className="glass-chrome absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-white/20 px-2.5 py-1 text-xs font-medium text-foreground">
+          <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-[4px] bg-black/45 px-2 py-0.5 text-xs font-medium text-white">
             <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
             {t(settings.language, "insp.activeOn", { target: targetLabel(scope, settings.language) })}
           </span>
@@ -176,10 +159,10 @@ export function InspectorPanel({
                     aria-label={isFavorite ? t(settings.language, "insp.removeFavorite") : t(settings.language, "insp.addFavorite")}
                     aria-pressed={isFavorite}
                     onClick={() => onToggleFavorite(savedItem)}
-                    className={`flex size-8 items-center justify-center rounded-[var(--radius-sm)] border transition-colors ${
+                    className={`flex size-8 items-center justify-center rounded-[6px] transition-colors ${
                       isFavorite
-                        ? "border-warning/40 bg-warning-tint text-warning"
-                        : "border-border bg-surface-1/70 text-muted-foreground hover:text-foreground"
+                        ? "bg-warning-tint text-warning"
+                                                : "bg-surface-2 text-muted-foreground hover:text-foreground"
                     }`}
                     title={isFavorite ? t(settings.language, "insp.favorited") : t(settings.language, "insp.favorite")}
                   >
@@ -190,7 +173,7 @@ export function InspectorPanel({
                     aria-label={inPlaylist ? t(settings.language, "insp.inPlaylist") : t(settings.language, "insp.addToPlaylist")}
                     disabled={inPlaylist}
                     onClick={() => onAddToPlaylist(savedItem)}
-                    className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] border border-border bg-surface-1/70 text-muted-foreground hover:text-foreground disabled:opacity-50"
+                    className="flex size-8 items-center justify-center rounded-[6px] bg-surface-2 text-muted-foreground hover:text-foreground disabled:opacity-50"
                     title={inPlaylist ? t(settings.language, "insp.inPlaylist") : t(settings.language, "insp.addToPlaylist")}
                   >
                     {inPlaylist ? <IconCheck size={14} /> : <IconPlus size={14} />}
@@ -210,7 +193,7 @@ export function InspectorPanel({
           ) : null}
         </div>
 
-        <div className="flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-border bg-surface-2/60 px-2.5 py-1.5">
+        <div className="flex items-center gap-1.5 rounded-[6px] bg-surface-2 px-2.5 py-1.5">
           <p className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={inspection.path}>
             {inspection.path}
           </p>
@@ -244,7 +227,7 @@ export function InspectorPanel({
           </span>
         </Button>
 
-        <div className="border-t border-border pt-3">
+        <div className="pt-1">
           <button
             type="button"
             aria-expanded={tuningOpen}

@@ -6,6 +6,19 @@ Lumora uses a two-part version: `0.1.x` is a patch line.
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-13
+
+### Changed
+- UI refresh to the Lumora Design System v3.0 Minimal: flat cards without borders or shadows, 220px sidebar, 52px top bar and now-playing bar, 34px buttons and 38x20px switches.
+- The window background now tints faintly (8%, top-left) from the playing wallpaper's real colour (`accent_hex` from the daemon, added in 0.1.7), with the existing tint switch. Web wallpapers keep the chosen accent.
+- Detail inspector is now a floating 360px drawer from the right; close with Escape. Import moved from the sidebar into a `+ Add` button in the Library. Added Ctrl+K search focus.
+- Settings is two-column with a 180px category list, auto-save indicator, and error toasts that stay until dismissed. Thai text uses 1.65 line height with no italics.
+- Onboarding is now 4 steps (Welcome, Pick folder, Save power, Reacts to mouse). Existing users are not shown it again.
+
+No daemon or IPC changes. No Workshop server in this release; that is planned for 0.3.0.
+
+
+
 ## [0.1.7] - 2026-12-13
 
 ### Added

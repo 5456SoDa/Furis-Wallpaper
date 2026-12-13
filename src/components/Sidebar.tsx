@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { AppWindow, FolderDown, Images, ListMusic, Settings2 } from "lucide-react";
+import { AppWindow, Images, ListMusic, Settings2 } from "lucide-react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import type { ThemeMode } from "../settings";
 import type { PageId } from "../types";
@@ -41,15 +41,13 @@ interface NavGroup {
 function pageIcon(id: PageId) {
   switch (id) {
     case "library":
-      return <Images size={17} />;
+      return <Images size={20} />;
     case "displays":
-      return <AppWindow size={17} />;
+      return <AppWindow size={20} />;
     case "playlist":
-      return <ListMusic size={17} />;
-    case "import":
-      return <FolderDown size={17} />;
+      return <ListMusic size={20} />;
     case "settings":
-      return <Settings2 size={17} />;
+      return <Settings2 size={20} />;
   }
 }
 
@@ -99,7 +97,6 @@ export function Sidebar({
           badge: playlistCount > 0 ? String(playlistCount) : undefined,
           activeDot: playlistActive,
         },
-        { id: "import", label: t(language, "nav.import") },
       ],
     },
     {
@@ -117,7 +114,7 @@ export function Sidebar({
       <div className="glass-chrome flex h-full flex-col justify-between text-sidebar-foreground select-none">
         <div>
           <div
-            className={`flex h-14 items-center border-b border-sidebar-border ${
+            className={`flex h-[52px] items-center ${
               compact ? "justify-center px-2" : "justify-between px-4"
             }`}
           >
@@ -203,7 +200,7 @@ export function Sidebar({
                             onSelectPage(item.id);
                             if (isMobileDrawer) onCloseMobile();
                           }}
-                          className={`group relative flex w-full items-center rounded-[var(--radius-md)] text-sm transition-[background-color,color] duration-150 ${
+                                                      className={`group relative flex w-full items-center rounded-[var(--radius-md)] bg-transparent text-sm transition-[background-color,color] duration-[var(--dur-base)] ${
                             compact
                               ? "justify-center py-2.5"
                               : "justify-between px-3 py-2"
@@ -215,7 +212,7 @@ export function Sidebar({
                         >
                           <span
                             aria-hidden="true"
-                            className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full transition-opacity duration-150 ${
+                            className={`absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r-full transition-opacity duration-[var(--dur-fast)] ${
                               active ? "bg-primary opacity-100" : "opacity-0"
                             }`}
                           />
@@ -248,7 +245,7 @@ export function Sidebar({
           </nav>
         </div>
 
-        <div className="space-y-2 border-t border-sidebar-border p-2.5">
+        <div className="space-y-2 p-2.5">
           {compact ? (
             <div className="flex flex-col items-center gap-1.5">
               <button
@@ -347,9 +344,8 @@ export function Sidebar({
   return (
     <>
       <aside
-        className={`hidden shrink-0 border-r border-sidebar-border transition-[width] duration-200 ease-out md:block ${
-          collapsed ? "w-16" : "w-[228px]"
-        }`}
+        style={{ width: collapsed ? "var(--sidebar-w-collapsed)" : "var(--sidebar-w)" }}
+        className="hidden shrink-0 md:block"
       >
         {railBody(false)}
       </aside>
@@ -366,7 +362,7 @@ export function Sidebar({
             role="dialog"
             aria-modal="true"
             aria-label={t(language, "nav.drawer")}
-            className="glass-overlay relative z-10 w-64 max-w-[80vw] border-r shadow-xl"
+            className="glass-overlay relative z-10 w-64 max-w-[80vw] shadow-[var(--shadow-overlay)]"
           >
             {railBody(true)}
           </aside>

@@ -48,6 +48,7 @@ interface LibraryViewProps {
   onToggleFavorite: (entry: LibraryEntry) => void;
   onStartSlideshow: (items: LibraryEntry[], everySeconds: number) => void;
   onFolderChange?: (path: string) => void;
+  onAdd?: () => void;
   applyPending: boolean;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
 }
@@ -139,7 +140,7 @@ function VideoThumb({ path, name, language }: { path: string; name: string; lang
         className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
       />
       {/* A dark chip keeps the label readable on any frame, bright or dark. */}
-      <span className="pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-white/25 bg-black/65 px-1.5 py-0.5 text-xs font-medium text-white shadow-sm">
+      <span className="pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-[4px] bg-black/55 px-1.5 py-0.5 text-xs font-medium text-white">
         <IconPlay size={10} />
         {t(language, "lib.video")}
       </span>
@@ -160,6 +161,7 @@ export function LibraryView({
   onToggleFavorite,
   onStartSlideshow,
   onFolderChange,
+  onAdd,
   applyPending,
   searchInputRef,
 }: LibraryViewProps) {
@@ -439,8 +441,14 @@ export function LibraryView({
           setFilter("all");
           void openFolder(pathInput.trim());
         }}
-        className="glass-panel flex flex-wrap items-center gap-2 rounded-[var(--radius-lg)] border p-2.5"
+        className="glass-panel flex flex-wrap items-center gap-2 rounded-[8px] p-2.5"
       >
+        {onAdd ? (
+          <Button variant="secondary" size="sm" onClick={onAdd} title={t(language, "nav.import")}>
+            <span aria-hidden="true">+</span>
+            <span>{t(language, "lib.add")}</span>
+          </Button>
+        ) : null}
         <Button
           variant="secondary"
           size="sm"
@@ -636,7 +644,7 @@ export function LibraryView({
 
           {images.length > 0 ? (
             <Button
-              variant={slideshowMode ? "primary" : "outline"}
+              variant={slideshowMode ? "secondary" : "outline"}
               size="sm"
               onClick={() => {
                 setSlideshowMode((prev) => !prev);
@@ -662,7 +670,7 @@ export function LibraryView({
 
       {/* Multi-select Image Slideshow bar */}
       {slideshowMode ? (
-        <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-primary/35 bg-primary-tint px-4 py-3">
+        <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-[8px] bg-primary-tint px-4 py-3">
           <div>
             <p className="text-sm font-semibold text-foreground">
               {t(language, "lib.slideTitle")}
@@ -735,7 +743,7 @@ export function LibraryView({
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="glass-panel overflow-hidden rounded-[var(--radius-lg)] border"
+              className="overflow-hidden rounded-[8px] bg-surface-1"
             >
               <div className="aspect-video animate-pulse bg-surface-2" />
               <div className="space-y-2 p-3">
@@ -790,10 +798,8 @@ export function LibraryView({
             return (
               <div
                 key={entry.path}
-                className={`glass-panel group flex flex-col overflow-hidden rounded-[var(--radius-lg)] border transition-[border-color,box-shadow,transform] duration-150 ${
-                  isSelected
-                    ? "border-primary ring-1 ring-primary"
-                    : "hover:border-border-strong"
+                className={`group relative flex flex-col overflow-hidden rounded-[8px] bg-surface-1 transition-[opacity,transform] duration-[var(--dur-fast)] ${
+                  isSelected ? "ring-2 ring-inset ring-primary" : ""
                 }`}
               >
                 <button
@@ -827,9 +833,14 @@ export function LibraryView({
                   )}
 
                   {isActive ? (
-                    <span className="glass-chrome absolute top-2 left-2 inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-white/20 px-2 py-0.5 text-xs font-medium text-foreground">
-                      <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-                      {t(language, "lib.active")}
+                    <span className="absolute top-2 left-2 inline-flex items-center gap-1" title={t(language, "lib.active")}>
+                      <span aria-hidden="true" className="size-[6px] rounded-full bg-success ring-2 ring-black/30" />
+                      <span className="sr-only">{t(language, "lib.active")}</span>
+                    </span>
+                  ) : null}
+                  {!slideshowMode ? (
+                    <span className="pointer-events-none absolute top-2 right-2 rounded-[4px] bg-black/45 px-1.5 py-0.5 text-[11px] font-medium text-white/85">
+                      {kindLabel(entry.kind, language)}
                     </span>
                   ) : null}
 
@@ -894,7 +905,7 @@ export function LibraryView({
           })}
         </div>
       ) : (
-        <div className="glass-panel overflow-x-auto rounded-[var(--radius-lg)] border">
+        <div className="overflow-x-auto rounded-[8px] bg-surface-1">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-border bg-surface-2/60 text-xs font-medium text-muted-foreground">

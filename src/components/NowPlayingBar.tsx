@@ -65,7 +65,7 @@ export function NowPlayingBar({
   };
 
   return (
-    <footer className="glass-chrome flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2.5 lg:px-6">
+    <footer style={{ height: "var(--nowplaying-h)" }} className="glass-chrome flex shrink-0 items-center justify-between gap-3 px-4 lg:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
           {isFailed ? (
@@ -77,35 +77,32 @@ export function NowPlayingBar({
           ) : (
             <Badge tone="neutral">{t(settings.language, "now.idle")}</Badge>
           )}
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <p className="truncate text-sm font-medium text-foreground" title={status?.id}>
-                {activeTitle}
-              </p>
-              <span className="hidden text-xs text-muted-foreground sm:inline">{t(settings.language, "now.on")} {targetLabel(scope, settings.language)} </span>
-              {scope.kind !== "all" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="truncate text-sm font-medium text-foreground" title={status?.id}>
+              {activeTitle}
+            </p>
+            <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{t(settings.language, "now.on")} {targetLabel(scope, settings.language)} </span>
+            {scope.kind !== "all" ? (
+              <button
+                type="button"
+                onClick={onResetAllScope}
+                className="shrink-0 text-xs font-medium text-primary-ink hover:underline"
+              >{t(settings.language, "now.switchAll")}</button>
+            ) : null}
+            {isFailed && status?.message ? (
+              <>
+                <span aria-hidden="true" className="hidden shrink-0 text-muted-foreground md:inline">·</span>
+                <p className="min-w-0 truncate text-xs text-destructive" title={status.message}>{status.message}</p>
                 <button
                   type="button"
-                  onClick={onResetAllScope}
-                  className="text-xs font-medium text-primary-ink hover:underline"
-                >{t(settings.language, "now.switchAll")}</button>
-              ) : null}
-            </div>
-            {status?.message ? (
-              isFailed ? (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <p className="text-xs text-destructive">{status.message}</p>
-                  <button
-                    type="button"
-                    onClick={() => void onOpenLogs()}
-                    className="text-xs font-medium text-primary-ink hover:underline"
-                  >
-                    {t(settings.language, "now.openLogFolder")}
-                  </button>
-                </div>
-              ) : (
-                <p className="truncate text-xs text-muted-foreground">{status.message}</p>
-              )
+                  onClick={() => void onOpenLogs()}
+                  className="shrink-0 text-xs font-medium text-primary-ink hover:underline"
+                >
+                  {t(settings.language, "now.openLogFolder")}
+                </button>
+              </>
+            ) : status?.message ? (
+              <p className="hidden min-w-0 truncate text-xs text-muted-foreground md:block" title={status.message}>{status.message}</p>
             ) : (
               <p className="hidden truncate tabular-nums text-xs text-muted-foreground sm:block">
                 {t(settings.language, "now.scale")} {settings.scale} · {t(settings.language, "now.rate")} {settings.rate}× ·{" "}{settings.muted ? t(settings.language, "now.muted") : `t(settings.language, "now.vol") ${Math.round(settings.volume * 100)}%`}

@@ -27,12 +27,14 @@ export function useToasts() {
     (tone: ToastTone, title: string, detail?: string) => {
       const id = nextId.current++;
       setToasts((prev) => [...prev.slice(-3), { id, tone, title, detail }]);
-      const duration = tone === "error" ? 6000 : 3800;
-      const timer = window.setTimeout(() => {
-        timers.current.delete(id);
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-      }, duration);
-      timers.current.set(id, timer);
+      // Errors stay until the user dismisses them (v3.0 section 8).
+      if (tone !== "error") {
+        const timer = window.setTimeout(() => {
+          timers.current.delete(id);
+          setToasts((prev) => prev.filter((item) => item.id !== id));
+        }, 3800);
+        timers.current.set(id, timer);
+      }
       return id;
     },
     [],

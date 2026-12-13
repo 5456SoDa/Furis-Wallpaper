@@ -90,6 +90,8 @@ function App() {
   const [settings, setSettings] = useState<ManagerSettings>(() => loadSettings());
   const [scope, setScope] = useState<MonitorTarget>({ kind: "all" });
   const [inspection, setInspection] = useState<Inspection | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const lastCardRef = useRef<Element | null>(null);
   const [countdownSeconds, setCountdownSeconds] = useState<number | null>(null);
 
   const pointerAt = useRef(0);
@@ -166,20 +168,19 @@ function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (settings.theme === "dark") {
-      root.classList.add("dark");
-      return;
-    }
-    if (settings.theme === "light") {
-      root.classList.remove("dark");
-      return;
-    }
+    root.lang = settings.language;
+    const setDark = (dark: boolean) => {
+      root.classList.toggle("dark", dark);
+      root.dataset.theme = dark ? "dark" : "light";
+    };
+    if (settings.theme === "dark") { setDark(true); return; }
+    if (settings.theme === "light") { setDark(false); return; }
     const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => root.classList.toggle("dark", query.matches);
+    const apply = () => setDark(query.matches);
     apply();
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
-  }, [settings.theme]);
+  }, [settings.theme, settings.language]);
 
   // The accent lives in CSS variables, so one override restyles every control.
   // Labels use `--primary-ink`: the accent moved until it reads on the current
@@ -201,7 +202,11 @@ function App() {
     const apply = () => {
       if (!isHexColour(accent)) {
         for (const name of derived) root.style.removeProperty(name);
-        root.style.removeProperty("--background");
+        if (settings.tintWithWallpaper && daemonTint && isHexColour(daemonTint)) {
+          root.style.setProperty("--wallpaper-tint", `color-mix(in oklab, ${daemonTint} 8%, transparent)`);
+        } else {
+          root.style.removeProperty("--wallpaper-tint");
+        }
         return;
       }
       const dark = root.classList.contains("dark");
@@ -224,9 +229,9 @@ function App() {
       if (settings.tintWithWallpaper) {
         const tintSource =
           daemonTint && isHexColour(daemonTint) ? daemonTint : accent;
-        root.style.setProperty("--background", `color-mix(in oklab, ${tintSource} ${dark ? 10 : 6}%, ${dark ? "#0C0E13" : "#F6F7F9"})`);
+        root.style.setProperty("--wallpaper-tint", `color-mix(in oklab, ${tintSource} 8%, transparent)`);
       } else {
-        root.style.removeProperty("--background");
+        root.style.removeProperty("--wallpaper-tint");
       }
     };
 
@@ -562,6 +567,13 @@ function App() {
         return;
       }
 
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPage("library");
+        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+        return;
+      }
+
       if (isEditable) return;
 
       if (event.key === "/") {
@@ -605,6 +617,13 @@ function App() {
   const isInspectedActiveOnScope = Boolean(
     inspection && activePath && inspection.path === activePath,
   );
+
+  useEffect(() => {
+    if (!detailOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setDetailOpen(false); (lastCardRef.current as HTMLElement | null)?.focus?.(); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detailOpen]);
 
   return (
     <div
@@ -657,6 +676,7 @@ function App() {
           onApply={() => void onApplyInspected()}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onOpenDisplays={() => setPage("displays")}
+          onSearchFocus={() => { setPage("library"); window.setTimeout(() => searchInputRef.current?.focus(), 0); }}
           language={settings.language}
         />
 
@@ -704,7 +724,7 @@ function App() {
           ) : null}
 
           {page === "library" ? (
-            <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+            <div>
               <LibraryView
                 language={settings.language}
                 selectedPath={inspection?.path ?? null}
@@ -713,7 +733,8 @@ function App() {
                 activeWallpapers={daemon.wallpapers}
                 viewMode={settings.libraryViewMode}
                 onChangeViewMode={(libraryViewMode) => updateSettings({ libraryViewMode })}
-                onInspect={(next) => setInspection(next)}
+                onInspect={(next) => { lastCardRef.current = document.activeElement; setInspection(next); setDetailOpen(true); }}
+                onAdd={() => setPage("import")}
                 onApplyEntry={(entry) => {
                   if (!isPlayableKind(entry.kind)) return;
                   void applyOne({ path: entry.path, kind: entry.kind, title: entry.name });
@@ -755,7 +776,13 @@ function App() {
                 searchInputRef={searchInputRef}
               />
 
-              <div className="xl:sticky xl:top-5">
+            </div>
+          ) : null}
+
+          {detailOpen && inspection ? (
+            <div className="fixed inset-0 z-40">
+              <div aria-hidden="true" className="absolute inset-0 bg-black/40" onClick={() => { setDetailOpen(false); (lastCardRef.current as HTMLElement | null)?.focus?.(); }} />
+              <div style={{ width: "min(var(--detail-w), 92vw)" }} className="absolute inset-y-0 right-0">
                 <InspectorPanel
                   inspection={inspection}
                   scope={scope}
@@ -766,6 +793,7 @@ function App() {
                   applyPending={wallpaper.pending}
                   isFavorite={isInspectedFav}
                   inPlaylist={isInspectedInPlaylist}
+                  onClose={() => { setDetailOpen(false); (lastCardRef.current as HTMLElement | null)?.focus?.(); }}
                   onToggleFavorite={(item) =>
                     setSettings((current) => ({
                       ...current,

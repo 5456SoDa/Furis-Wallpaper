@@ -294,7 +294,7 @@ mod tests {
         assert!(SHIM.contains("applyGeneralProperties"));
         assert!(SHIM.contains("window.iris"));
         assert!(SHIM.contains("window.ipc.postMessage"));
-        assert!(SHIM.contains("0.1.7"));
+        assert!(SHIM.contains("0.1.8"));
     }
 
     #[test]

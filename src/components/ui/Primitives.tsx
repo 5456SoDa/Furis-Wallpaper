@@ -10,8 +10,8 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<ButtonVariant, string> = {
-  primary:
-    "bg-primary text-primary-foreground border border-transparent hover:bg-primary-hover shadow-xs",
+    primary:
+    "bg-primary text-primary-foreground border border-transparent hover:bg-primary-hover",
   secondary:
     "bg-secondary text-secondary-foreground border border-border hover:bg-surface-3",
   outline:
@@ -23,9 +23,9 @@ const variantClasses: Record<ButtonVariant, string> = {
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: "h-8 px-3 text-xs gap-1.5 rounded-[var(--radius-sm)]",
-  md: "h-9 px-4 text-sm gap-2 rounded-[var(--radius-md)]",
-  lg: "h-10 px-5 text-sm gap-2 rounded-[var(--radius-md)]",
+  sm: "h-7 px-3 text-xs gap-1.5 rounded-[6px]",
+  md: "h-[34px] px-4 text-sm gap-2 rounded-[6px]",
+  lg: "h-10 px-5 text-sm gap-2 rounded-[6px]",
 };
 
 export function Button({
@@ -38,7 +38,7 @@ export function Button({
   return (
     <button
       type={type}
-      className={`inline-flex shrink-0 items-center justify-center font-medium transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center font-medium transition-[background-color,border-color,color,transform] duration-[var(--dur-fast)] ease-out active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
       {...props}
     />
   );
@@ -116,9 +116,9 @@ export function SegmentedControl<T extends string>({
             role="radio"
             aria-checked={active}
             onClick={() => onChange(opt.value)}
-            className={`inline-flex items-center gap-1.5 rounded-[calc(var(--radius-md)-2px)] font-medium transition-[background-color,color,box-shadow] duration-150 ${heightCls} ${
+            className={`inline-flex items-center gap-1.5 rounded-[calc(var(--radius-md)-2px)] font-medium transition-[background-color,color] duration-[var(--dur-fast)] ${heightCls} ${
               active
-                ? "bg-card text-foreground shadow-xs"
+                ? "bg-primary-tint text-primary-ink"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -148,33 +148,34 @@ export function Switch({
   disabled?: boolean;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 py-1.5">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-foreground">{label}</p>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className="flex w-full items-start justify-between gap-4 py-1.5 text-left disabled:opacity-45"
+    >
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-foreground">{label}</span>
         {description ? (
-          <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+          <span className="mt-0.5 block text-xs text-muted-foreground">{description}</span>
         ) : null}
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-150 disabled:opacity-45 ${
-          checked
-            ? "border-primary bg-primary"
-            : "border-border-strong bg-surface-3"
+      </span>
+      <span
+        aria-hidden="true"
+        className={`relative inline-flex h-5 w-[38px] shrink-0 items-center rounded-full transition-colors duration-[var(--dur-fast)] ${
+          checked ? "bg-primary" : "bg-border-strong"
         }`}
       >
         <span
-          className={`inline-block size-4 rounded-full bg-white shadow-xs transition-transform duration-150 ${
-            checked ? "translate-x-5.5" : "translate-x-1"
+          className={`inline-block size-[14px] rounded-full bg-white transition-transform duration-[var(--dur-fast)] ${
+            checked ? "translate-x-[21px]" : "translate-x-[3px]"
           }`}
         />
-      </button>
-    </div>
+      </span>
+    </button>
   );
 }
 
@@ -190,12 +191,12 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-[var(--radius-lg)] border border-dashed border-border bg-card/60 px-6 py-12 text-center">
-      <div className="flex size-11 items-center justify-center rounded-[var(--radius-md)] border border-border bg-surface-2 text-muted-foreground">
+    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+      <div className="flex size-8 items-center justify-center text-muted-foreground/60">
         {icon}
       </div>
-      <h2 className="mt-4 text-sm font-semibold text-foreground">{title}</h2>
-      <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">{description}</p>
+      <h2 className="mt-2 text-sm font-semibold text-foreground">{title}</h2>
+      <p className="mt-1 max-w-md text-xs text-muted-foreground">{description}</p>
       {action ? <div className="mt-4 flex flex-wrap justify-center gap-2">{action}</div> : null}
     </div>
   );

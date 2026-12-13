@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
@@ -96,6 +96,14 @@ export function SettingsPanel({
   const [extBusy, setExtBusy] = useState(false);
   const [extError, setExtError] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [showSaved, setShowSaved] = useState(false);
+  const savedFirst = useRef(true);
+  useEffect(() => {
+    if (savedFirst.current) { savedFirst.current = false; return; }
+    setShowSaved(true);
+    const id = window.setTimeout(() => setShowSaved(false), 1000);
+    return () => window.clearTimeout(id);
+  }, [settings]);
 
   useEffect(() => {
     setPathDraft(settings.libraryPath);
@@ -179,10 +187,26 @@ export function SettingsPanel({
     onChange({ ...settings, ...partial });
   }
 
+  const navItems: { id: string; key: "settings.appearance" | "settings.playbackTitle" | "settings.performanceTitle" | "settings.autostart" | "settings.daemon" }[] = [
+    { id: "settings-appearance", key: "settings.appearance" },
+    { id: "settings-playback", key: "settings.playbackTitle" },
+    { id: "settings-performance", key: "settings.performanceTitle" },
+    { id: "settings-desktop", key: "settings.autostart" },
+    { id: "settings-about", key: "settings.daemon" },
+  ];
   return (
-    <div className="mx-auto max-w-4xl space-y-6 pb-6">
+    <div className="mx-auto flex max-w-[1020px] items-start gap-6 pb-6">
+      <nav aria-label={t(settings.language, "page.settings.title")} className="sticky top-4 hidden w-[180px] shrink-0 flex-col gap-0.5 md:flex">
+        {navItems.map((item) => (
+          <button key={item.id} type="button" onClick={() => document.getElementById(item.id)?.scrollIntoView({ behavior: "auto", block: "start" })} className="rounded-[6px] px-3 py-2 text-left text-sm font-medium text-muted-foreground hover:bg-surface-2 hover:text-foreground">
+            {t(settings.language, item.key)}
+          </button>
+        ))}
+        <p aria-live="polite" className={`mt-2 px-3 text-xs text-muted-foreground transition-opacity duration-[var(--dur-slow)] ${showSaved ? "opacity-100" : "opacity-0"}`}>{t(settings.language, "settings.saved")}</p>
+      </nav>
+      <div className="min-w-0 flex-1 space-y-6" style={{ maxWidth: 820 }}>
       {/* Appearance & Workspace */}
-      <section className="glass-panel rounded-[var(--radius-lg)] border p-6">
+      <section id="settings-appearance" className="glass-panel scroll-mt-4 rounded-[8px] p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.appearance")}</h2>
@@ -328,7 +352,7 @@ export function SettingsPanel({
       </section>
 
       {/* Playback & Audio Defaults */}
-      <section className="glass-panel space-y-5 rounded-[var(--radius-lg)] border p-6">
+      <section id="settings-playback" className="glass-panel scroll-mt-4 space-y-5 rounded-[8px] p-6">
         <div>
           <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.playbackTitle")}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -446,7 +470,7 @@ export function SettingsPanel({
       </section>
 
       {/* Performance & Power Guardrails */}
-      <section className="glass-panel space-y-5 rounded-[var(--radius-lg)] border p-6">
+      <section id="settings-playback" className="glass-panel scroll-mt-4 space-y-5 rounded-[8px] p-6">
         <div>
           <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.performanceTitle")}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -580,7 +604,7 @@ export function SettingsPanel({
       {/* GNOME Shell Wayland Extension Integration. Linux + GNOME only: the
           section is hidden everywhere else, including Windows. */}
       {extStatus?.gnome ? (
-      <section className="glass-panel space-y-4 rounded-[var(--radius-lg)] border p-6">
+      <section id="settings-desktop" className="glass-panel scroll-mt-4 space-y-4 rounded-[8px] p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-foreground">
@@ -680,7 +704,7 @@ export function SettingsPanel({
       ) : null}
 
       {autostart !== null ? (
-        <section className="glass-panel space-y-4 rounded-[var(--radius-lg)] border p-6">
+        <section id="settings-desktop" className="glass-panel scroll-mt-4 space-y-4 rounded-[8px] p-6">
           <div>
             <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.autostart")}</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -702,7 +726,7 @@ export function SettingsPanel({
       ) : null}
 
       {/* Engine Daemon Lifecycle & Local Reset */}
-      <section className="glass-panel flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-lg)] border p-6">
+      <section id="settings-about" className="glass-panel scroll-mt-4 flex flex-wrap items-center justify-between gap-4 rounded-[8px] p-6">
         <div>
           <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.daemon")}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -752,7 +776,7 @@ export function SettingsPanel({
         </div>
       </section>
 
-      <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] border px-6 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] bg-surface-1 px-6 py-4">
         <div>
           <p className="text-sm font-medium text-foreground">{t(settings.language, "settings.reset")}</p>
           <p className="text-xs text-muted-foreground">
@@ -788,6 +812,7 @@ export function SettingsPanel({
           </>
         ) : null}
       </p>
+      </div>
     </div>
   );
 }

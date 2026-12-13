@@ -11,8 +11,9 @@ interface OnboardingModalProps {
 }
 
 const STEPS: { titleKey: TranslationKey; bodyKey: TranslationKey }[] = [
+  { titleKey: "onboard.welcomeTitle", bodyKey: "onboard.welcomeBody" },
   { titleKey: "onboard.pickFolderTitle", bodyKey: "onboard.pickFolderBody" },
-  { titleKey: "onboard.pickFirstTitle", bodyKey: "onboard.pickFirstBody" },
+  { titleKey: "onboard.powerTitle", bodyKey: "onboard.powerBody" },
   { titleKey: "onboard.mouseTitle", bodyKey: "onboard.mouseBody" },
 ];
 
@@ -37,15 +38,15 @@ export function OnboardingModal({ language, open, onClose }: OnboardingModalProp
   const last = step === STEPS.length - 1;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="onboard-title"
-        className="glass-overlay w-full max-w-md rounded-[var(--radius-lg)] border"
+        className="glass-overlay w-full max-w-md rounded-[12px] shadow-[var(--shadow-overlay)]"
       >
-        <div className="flex items-center justify-between border-b border-border px-5 py-4">
+        <div className="flex items-center justify-between px-5 py-4">
           <h2 id="onboard-title" className="text-base font-semibold text-foreground">
             {t(language, current.titleKey)}
           </h2>
@@ -74,7 +75,7 @@ export function OnboardingModal({ language, open, onClose }: OnboardingModalProp
             ))}
           </div>
         </div>
-        <div className="flex items-center justify-between border-t border-border px-5 py-3">
+        <div className="flex items-center justify-between px-5 py-3">
           <Button variant="ghost" size="sm" onClick={onClose}>
             {t(language, "onboard.skip")}
           </Button>
