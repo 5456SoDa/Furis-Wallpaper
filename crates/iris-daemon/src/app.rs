@@ -966,7 +966,7 @@ impl App {
             None => (0, "desktop".to_owned(), true),
         };
         crate::desktop_bg::apply_image(path, config.scale)?;
-        let accent_hex = crate::load::load_source(path)
+        let accent_hex = crate::load::load_source(&config.source)
             .ok()
             .and_then(|texture| crate::load::average_texture_hex(&texture));
         self.desktop = Some(crate::desktop_bg::DesktopBackground {
