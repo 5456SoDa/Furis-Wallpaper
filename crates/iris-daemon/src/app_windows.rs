@@ -368,18 +368,34 @@ impl App {
     /// display change or an Explorer restart without waking the CPU 60 times
     /// a second.
     fn frame_period(&self) -> Duration {
-        let animating = self.slots.values().any(|slot| {
-            slot.state == RunState::Playing
-                && matches!(
-                    slot.asset,
-                    Asset::Scene(_) | Asset::Video(_) | Asset::Gif(_)
-                )
-        }) || self
+        let on_battery = self.telemetry.snapshot().on_battery;
+        let mut animating = false;
+        let mut cap: Option<u32> = None;
+        for slot in self.slots.values() {
+            if slot.state != RunState::Playing {
+                continue;
+            }
+            if !matches!(
+                slot.asset,
+                Asset::Scene(_) | Asset::Video(_) | Asset::Gif(_)
+            ) {
+                continue;
+            }
+            animating = true;
+            cap =
+                crate::policy::min_cap(cap, crate::policy::effective_fps(&slot.config, on_battery));
+        }
+        if self
             .webs
             .values()
-            .any(|slot| slot.state == RunState::Playing);
+            .any(|slot| slot.state == RunState::Playing)
+        {
+            animating = true;
+        }
         if animating {
-            Duration::from_millis(16)
+            // Wake as often as the strictest cap allows: a 30 fps cap means
+            // 33 ms, not the old fixed 16 ms.
+            crate::policy::frame_period(cap)
         } else if self
             .slots
             .values()

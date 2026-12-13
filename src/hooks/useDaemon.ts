@@ -97,8 +97,11 @@ export function useDaemon(): DaemonState {
     let cancelled = false;
     let timerId: number | undefined;
 
+    // A hidden window costs power for nothing: poll far slower until the
+    // user looks at it again.
+    const hidden = () => document.visibilityState === "hidden";
     const schedule = () => {
-      const delay = runningRef.current ? 2000 : 4000;
+      const delay = hidden() ? 6000 : runningRef.current ? 2000 : 4000;
       timerId = window.setTimeout(() => {
         if (cancelled) return;
         void refresh().finally(() => {
@@ -126,27 +129,48 @@ export function useDaemon(): DaemonState {
   }, [refresh]);
 
   useEffect(() => {
-    let stopTelemetry = false;
-    const pollTelemetry = () => {
-      fetchTelemetry()
-        .then((sample) => {
-          if (stopTelemetry) return;
-          setTelemetry(sample);
-          const cpuPct = Math.max(0, Math.min(100, Math.round(sample.cpu * 100)));
-          const ramPct = Math.max(0, Math.min(100, Math.round(sample.ram_fraction * 100)));
+    let stopped = false;
+    let timerId: number | undefined;
+    let lastCpu = -1;
+    let lastRam = -1;
+    const hidden = () => document.visibilityState === "hidden";
+
+    const pollTelemetry = async () => {
+      try {
+        const sample = await fetchTelemetry();
+        if (stopped) return;
+        setTelemetry(sample);
+        const cpuPct = Math.max(0, Math.min(100, Math.round(sample.cpu * 100)));
+        const ramPct = Math.max(0, Math.min(100, Math.round(sample.ram_fraction * 100)));
+        // Only append when the value moved: an unchanged sample does not
+        // need a repaint of the whole manager.
+        if (cpuPct !== lastCpu) {
+          lastCpu = cpuPct;
           setCpuHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), cpuPct]);
+        }
+        if (ramPct !== lastRam) {
+          lastRam = ramPct;
           setRamHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), ramPct]);
-        })
-        .catch(() => {
-          if (!stopTelemetry) setTelemetry(null);
-        });
+        }
+      } catch {
+        if (!stopped) setTelemetry(null);
+      } finally {
+        if (!stopped) timerId = window.setTimeout(pollTelemetry, hidden() ? 5000 : 1000);
+      }
     };
 
-    pollTelemetry();
-    const id = window.setInterval(pollTelemetry, 1000);
+    const onVisibility = () => {
+      if (stopped || hidden()) return;
+      window.clearTimeout(timerId);
+      void pollTelemetry();
+    };
+
+    void pollTelemetry();
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      stopTelemetry = true;
-      window.clearInterval(id);
+      stopped = true;
+      window.clearTimeout(timerId);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 

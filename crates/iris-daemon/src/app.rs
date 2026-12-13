@@ -1140,10 +1140,25 @@ impl App {
         let timer = Timer::from_duration(Duration::from_millis(16));
         match self.handle.insert_source(timer, |_instant, _meta, app| {
             app.pump_webs();
-            TimeoutAction::ToDuration(Duration::from_millis(16))
+            TimeoutAction::ToDuration(app.web_frame_period())
         }) {
             Ok(_) => self.web_timer = true,
             Err(err) => tracing::error!("arm web timer: {}", err.error),
+        }
+    }
+
+    /// Pump period for the web timer. A playing web wallpaper needs 60 Hz;
+    /// with no web wallpaper the timer only has to notice a closed view, so
+    /// it slows to 4 Hz instead of waking 60 times a second forever.
+    fn web_frame_period(&self) -> Duration {
+        let playing = self
+            .webs
+            .values()
+            .any(|slot| slot.state == RunState::Playing);
+        if playing {
+            Duration::from_millis(16)
+        } else {
+            Duration::from_millis(250)
         }
     }
 

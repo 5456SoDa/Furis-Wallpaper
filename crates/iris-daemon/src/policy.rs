@@ -75,6 +75,30 @@ pub(crate) fn effective_fps(config: &WallpaperConfig, on_battery: bool) -> Optio
     }
 }
 
+/// Smaller of two optional caps. `None` means "no cap".
+pub(crate) fn min_cap(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(cap), None) | (None, Some(cap)) => Some(cap),
+        (None, None) => None,
+    }
+}
+
+/// Delay before the next frame for an active cap.
+///
+/// A cap of 30 means the loop wakes 30 times a second, not 60. Uncapped
+/// runs at 60 Hz, and nothing wakes faster than that, so a 240 Hz monitor
+/// does not turn the daemon into a busy loop.
+pub(crate) fn frame_period(cap: Option<u32>) -> Duration {
+    // A cap of 0 means "no cap" everywhere else in the app, so it runs at
+    // the uncapped rate here too.
+    let period = match cap {
+        Some(cap) if cap > 0 => Duration::from_secs_f64(1.0 / f64::from(cap)),
+        _ => Duration::from_millis(16),
+    };
+    period.max(Duration::from_millis(16))
+}
+
 /// True when `last` is still inside the cap window.
 pub(crate) fn under_cap(last: Option<Instant>, cap: Option<u32>) -> bool {
     let Some(cap) = cap else {
@@ -132,6 +156,30 @@ mod tests {
     use super::*;
     use iris_core::{MonitorTarget, ScaleMode, WallpaperSource};
     use std::path::PathBuf;
+
+    #[test]
+    fn frame_period_follows_the_cap_and_never_goes_faster_than_60hz() {
+        assert_eq!(frame_period(None), Duration::from_millis(16));
+        let thirty = frame_period(Some(30));
+        assert!(
+            thirty >= Duration::from_micros(33_000) && thirty <= Duration::from_micros(33_400),
+            "30 fps should be about 33.3 ms, got {thirty:?}"
+        );
+        assert_eq!(frame_period(Some(10)), Duration::from_millis(100));
+        // A cap above the display rate is clamped to 60 Hz.
+        assert_eq!(frame_period(Some(240)), Duration::from_millis(16));
+        assert_eq!(frame_period(Some(0)), Duration::from_millis(16));
+        assert_eq!(frame_period(Some(1)), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn min_cap_keeps_the_strictest_limit() {
+        assert_eq!(min_cap(None, None), None);
+        assert_eq!(min_cap(Some(30), None), Some(30));
+        assert_eq!(min_cap(None, Some(15)), Some(15));
+        assert_eq!(min_cap(Some(60), Some(15)), Some(15));
+        assert_eq!(min_cap(Some(15), Some(60)), Some(15));
+    }
 
     fn config(fps: Option<u32>, battery: Option<u32>) -> WallpaperConfig {
         WallpaperConfig {

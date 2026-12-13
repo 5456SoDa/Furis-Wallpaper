@@ -6,6 +6,42 @@ Lumora uses a two-part version: `0.1.x` is a patch line.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+### Bugs
+
+- The first-run tour works again. Next used to jump back to step 1 about
+  a second after every click, because the component reset its step each
+  time the manager repainted (once a second for the CPU graph) and the
+  close callback changed on every paint. The step now resets only when
+  the tour opens.
+- The tour has a Back button, keeps the cursor on the main action after
+  each step, and reads the step counter to screen readers.
+- The folder step has a working "Choose folder" button. Before, it asked
+  the user to pick a folder but offered no way to do it.
+
+### Performance
+
+- The Windows frame loop now wakes at the frame cap instead of a fixed
+  60 times a second. A 30 fps wallpaper wakes 33 ms apart; uncapped stays
+  at 60 Hz; nothing wakes faster than 60 Hz.
+- The Linux web timer no longer runs at 60 Hz forever. It drops to 4 Hz
+  while no web wallpaper plays.
+- The manager polls the engine less when its window is hidden (5 s for
+  telemetry, 6 s for status) and paints the CPU graph only when the value
+  changes.
+- New tool `scripts/measure-usage.ps1` reports real CPU, RAM, thread, and
+  GPU use for both processes, so each release can be measured the same
+  way.
+
+### UI text
+
+- "Compositor studio" under the logo is now "Live wallpaper".
+- The engine section no longer exposes the internal process name. It says
+  "Background engine", and its buttons say Start, Stop and Restart engine.
+- Removed two tour strings that no screen used, and fixed indentation in
+  the string table.
+
 ## [0.1.9] - 2026-12-13
 
 Security and robustness patch from a full code audit. No new features, no

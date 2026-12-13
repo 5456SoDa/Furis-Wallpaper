@@ -6,6 +6,6 @@ window.wallpaperPropertyListener = {
   applyGeneralProperties: function(props) {}
 };
 window.iris = {
-  version: "0.1.9",
+  version: "0.2.0",
   postMessage: function(msg) { window.ipc.postMessage(msg); }
 };

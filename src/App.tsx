@@ -895,6 +895,7 @@ function App() {
         language={settings.language}
         open={!settings.onboardingSeen}
         onClose={() => updateSettings({ onboardingSeen: true })}
+        onFolderPicked={(path) => updateSettings({ libraryPath: path })}
       />
     </div>
   );
