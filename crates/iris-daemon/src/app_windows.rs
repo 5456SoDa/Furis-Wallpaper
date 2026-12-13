@@ -41,6 +41,7 @@ struct Slot {
     fit: iris_render::Fit,
     state: RunState,
     message: Option<String>,
+    accent_hex: Option<String>,
     user_paused: bool,
     auto_paused: bool,
     elapsed: f32,
@@ -812,6 +813,26 @@ impl App {
         if !playing {
             return;
         }
+        let pending: Vec<String> = self
+            .webs
+            .iter()
+            .filter(|(_, s)| s.state == RunState::Playing && !s.load_ok)
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in pending {
+            if let Some(slot) = self.webs.get_mut(&name) {
+                let finished = slot.instance.entry_finished();
+                let blocked = slot.instance.entry_blocked();
+                crate::loader::probe_entry(slot, finished, blocked);
+            }
+        }
+        let playing = self
+            .webs
+            .values()
+            .any(|slot| slot.state == RunState::Playing);
+        if !playing {
+            return;
+        }
         let audio = iris_scene::AudioEngine::shared().snapshot();
         let telemetry = self.telemetry.snapshot();
         let mask = self.mouse_buttons_mask();
@@ -1045,6 +1066,7 @@ impl App {
                         },
                         state: slot.state,
                         message: slot.message.clone(),
+                        accent_hex: slot.accent_hex.clone(),
                     },
                 )
             })
@@ -1059,6 +1081,7 @@ impl App {
                     },
                     state: slot.state,
                     message: slot.message.clone(),
+                    accent_hex: None,
                 },
             ));
         }
@@ -1207,6 +1230,8 @@ impl App {
                 message: message.clone(),
                 user_paused: false,
                 auto_paused: false,
+                opened_at: std::time::Instant::now(),
+                load_ok: false,
                 instance,
             },
         );
@@ -1302,6 +1327,7 @@ impl App {
             drop(window);
             return Err(err);
         }
+        let accent_hex = asset_accent_hex(&asset);
         let mut slot = Slot {
             surface,
             window,
@@ -1313,6 +1339,7 @@ impl App {
             fit,
             state: RunState::Playing,
             message: None,
+            accent_hex,
             user_paused: false,
             auto_paused: false,
             elapsed: 0.0,
@@ -1352,6 +1379,7 @@ impl App {
         slot.surface.resize(rw, rh)?;
         upload_asset(&mut slot.surface, &asset)?;
         slot.config = config.clone();
+        slot.accent_hex = asset_accent_hex(&asset);
         slot.asset = asset;
         slot.fit = fit;
         slot.state = RunState::Playing;
@@ -1734,6 +1762,25 @@ fn render_gpu_of(config: &WallpaperConfig) -> iris_render::GpuPreference {
         iris_core::GpuPreference::Auto => iris_render::GpuPreference::Auto,
         iris_core::GpuPreference::Discrete => iris_render::GpuPreference::Discrete,
         iris_core::GpuPreference::Integrated => iris_render::GpuPreference::Integrated,
+    }
+}
+
+fn asset_accent_hex(asset: &Asset) -> Option<String> {
+    match asset {
+        Asset::Still(texture) => crate::load::average_texture_hex(texture),
+        Asset::Gif(gif) => {
+            let frame = gif.player.frame_at(0.0);
+            crate::load::average_rgba_hex(frame.width, frame.height, &frame.rgba)
+        }
+        Asset::Video(video) => video
+            .player
+            .peek_frame()
+            .and_then(|frame| crate::load::average_frame_hex(&frame)),
+        Asset::Scene(scene) => scene
+            .package
+            .images
+            .first()
+            .and_then(|image| crate::load::average_texture_hex(image)),
     }
 }
 

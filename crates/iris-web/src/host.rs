@@ -65,6 +65,67 @@ mod sandbox_tests {
 
 struct ProfileCleanup(PathBuf);
 
+/// What the webview reported about its entry page. Shared between the
+/// builder closures (which run on the webview thread) and the daemon
+/// probe, so plain atomics are enough.
+#[derive(Clone)]
+pub(crate) struct LoadState {
+    finished_entry: Arc<AtomicBool>,
+    denied_entry: Arc<AtomicBool>,
+    missing_entry: Arc<AtomicBool>,
+}
+
+impl LoadState {
+    fn new() -> Self {
+        Self {
+            finished_entry: Arc::new(AtomicBool::new(false)),
+            denied_entry: Arc::new(AtomicBool::new(false)),
+            missing_entry: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// The entry page finished loading.
+    pub(crate) fn entry_finished(&self) -> bool {
+        self.finished_entry.load(Ordering::SeqCst)
+    }
+
+    /// Navigation to the entry page was refused, or the entry file was
+    /// missing (404), so the page can never appear.
+    pub(crate) fn entry_blocked(&self) -> bool {
+        self.denied_entry.load(Ordering::SeqCst) || self.missing_entry.load(Ordering::SeqCst)
+    }
+
+    fn mark_finished(&self) {
+        self.finished_entry.store(true, Ordering::SeqCst);
+    }
+
+    fn mark_denied(&self) {
+        self.denied_entry.store(true, Ordering::SeqCst);
+    }
+
+    fn mark_missing(&self) {
+        self.missing_entry.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Path part of a URL (after scheme and host), without query or fragment.
+fn url_path(url: &str) -> &str {
+    let bare = url.split(['?', '#']).next().unwrap_or(url);
+    match bare.split_once("://") {
+        Some((_scheme, rest)) => match rest.find('/') {
+            Some(pos) => &rest[pos..],
+            None => "/",
+        },
+        None => bare,
+    }
+}
+
+/// True when both URLs name the same file inside the wallpaper, whatever
+/// scheme form the platform presents (iris:// vs the http workaround).
+fn same_entry(url: &str, entry: &str) -> bool {
+    url_path(url) == url_path(entry)
+}
+
 impl Drop for ProfileCleanup {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -91,6 +152,7 @@ mod platform {
         #[allow(dead_code)]
         context: wry::WebContext,
         closed: Arc<AtomicBool>,
+        load: super::LoadState,
         #[allow(dead_code)]
         profile: super::ProfileCleanup,
     }
@@ -145,6 +207,14 @@ mod platform {
         pub fn closed(&self) -> bool {
             self.closed.load(Ordering::SeqCst)
         }
+
+        pub(crate) fn entry_finished(&self) -> bool {
+            self.load.entry_finished()
+        }
+
+        pub(crate) fn entry_blocked(&self) -> bool {
+            self.load.entry_blocked()
+        }
     }
 
     fn try_open(project: &WebProject, bounds: Bounds, software: bool) -> Result<Host, String> {
@@ -180,8 +250,16 @@ mod platform {
             (None, Some(v)) => Some(crate::bridge::video_page_script(v)),
             (a, None) => a.clone(),
         };
+        let load = super::LoadState::new();
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let builder = webview_builder(&mut context, root, &entry, init.clone(), bounds)?;
+            let builder = webview_builder(
+                &mut context,
+                root,
+                &entry,
+                init.clone(),
+                bounds,
+                load.clone(),
+            )?;
             use wry::WebViewBuilderExtUnix;
             builder.build_gtk(&content).map_err(|err| err.to_string())
         }));
@@ -193,6 +271,7 @@ mod platform {
                     window,
                     context,
                     closed,
+                    load,
                     profile: super::ProfileCleanup(dir),
                 })
             }
@@ -273,6 +352,7 @@ mod platform {
         context: wry::WebContext,
         window: iris_backend_windows::DesktopWindow,
         hwnd: isize,
+        load: super::LoadState,
         #[allow(dead_code)]
         profile: super::ProfileCleanup,
     }
@@ -280,6 +360,14 @@ mod platform {
     impl Host {
         pub fn closed(&self) -> bool {
             false
+        }
+
+        pub(crate) fn entry_finished(&self) -> bool {
+            self.load.entry_finished()
+        }
+
+        pub(crate) fn entry_blocked(&self) -> bool {
+            self.load.entry_blocked()
         }
     }
 
@@ -359,8 +447,16 @@ mod platform {
             (None, Some(v)) => Some(crate::bridge::video_page_script(v)),
             (a, None) => a.clone(),
         };
+        let load = super::LoadState::new();
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut builder = webview_builder(&mut context, root, &entry, init.clone(), bounds)?;
+            let mut builder = webview_builder(
+                &mut context,
+                root,
+                &entry,
+                init.clone(),
+                bounds,
+                load.clone(),
+            )?;
             use wry::WebViewBuilderExtWindows;
             // The wallpaper sits behind the desktop, so WebView2 would treat it as
             // occluded and stop painting after a fullscreen app covers the screen.
@@ -402,6 +498,7 @@ mod platform {
                     context,
                     window,
                     hwnd,
+                    load,
                     profile: super::ProfileCleanup(dir),
                 })
             }
@@ -467,6 +564,14 @@ mod platform {
         pub fn closed(&self) -> bool {
             false
         }
+
+        pub(crate) fn entry_finished(&self) -> bool {
+            false
+        }
+
+        pub(crate) fn entry_blocked(&self) -> bool {
+            false
+        }
     }
 }
 
@@ -489,8 +594,15 @@ fn webview_builder<'a>(
     entry: &str,
     init: Option<String>,
     bounds: Bounds,
+    load: LoadState,
 ) -> Result<wry::WebViewBuilder<'a>, String> {
     let entry = entry.to_owned();
+    let nav_entry = entry.clone();
+    let nav_load = load.clone();
+    let page_load = load.clone();
+    let page_entry = entry.clone();
+    let proto_entry = entry.clone();
+    let proto_load = load.clone();
     let mut builder = wry::WebViewBuilder::new_with_web_context(context)
         .with_initialization_script(crate::SHIM)
         .with_custom_protocol(SCHEME.to_owned(), move |_id, request| {
@@ -503,19 +615,31 @@ fn webview_builder<'a>(
                 .map(str::to_owned);
             let uri = request.uri().to_string();
             tracing::debug!("web wallpaper protocol request: {uri}");
-            root.respond_with_range(&uri, range.as_deref())
+            let response = root.respond_with_range(&uri, range.as_deref());
+            if same_entry(&uri, &proto_entry) && response.status() == http::StatusCode::NOT_FOUND {
+                // The entry file was deleted or moved: the page can never
+                // load, so the daemon can report it instead of blank.
+                proto_load.mark_missing();
+            }
+            response
         })
-        .with_navigation_handler(|url: String| {
+        .with_navigation_handler(move |url: String| {
             let ok = is_wallpaper_url(&url);
             tracing::info!("web wallpaper navigation: {url} allowed={ok}");
+            if !ok && same_entry(&url, &nav_entry) {
+                nav_load.mark_denied();
+            }
             ok
         })
-        .with_on_page_load_handler(|event, url| match event {
+        .with_on_page_load_handler(move |event, url| match event {
             wry::PageLoadEvent::Started => {
                 tracing::info!("web wallpaper page loading started: {url}");
             }
             wry::PageLoadEvent::Finished => {
                 tracing::info!("web wallpaper page load finished: {url}");
+                if same_entry(&url, &page_entry) {
+                    page_load.mark_finished();
+                }
             }
         })
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)

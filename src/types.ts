@@ -30,6 +30,7 @@ export interface WallpaperStatus {
   target: MonitorTarget;
   state: RunState;
   message: string | null;
+  accent_hex: string | null;
 }
 
 export interface WallpaperConfig {

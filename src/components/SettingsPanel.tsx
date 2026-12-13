@@ -31,6 +31,7 @@ interface SettingsPanelProps {
   daemonBusy: boolean;
   onRestartDaemon: () => Promise<void>;
   onStopDaemon: () => Promise<void>;
+  latestVersion?: string | null;
 }
 
 const THEME_OPTIONS: { value: ThemeMode; labelKey: string }[] = [
@@ -86,6 +87,7 @@ export function SettingsPanel({
   daemonBusy,
   onRestartDaemon,
   onStopDaemon,
+  latestVersion,
 }: SettingsPanelProps) {
   const [pathDraft, setPathDraft] = useState(settings.libraryPath);
   const [autostart, setAutostartState] = useState<boolean | null>(null);
@@ -416,6 +418,12 @@ export function SettingsPanel({
             description={t(settings.language, "settings.tintWithWallpaperHint")}
             checked={settings.tintWithWallpaper}
             onChange={(tintWithWallpaper) => patch({ tintWithWallpaper })}
+          />
+          <Switch
+            label={t(settings.language, "settings.checkUpdates")}
+            description={t(settings.language, "settings.checkUpdatesHint")}
+            checked={settings.checkForUpdates}
+            onChange={(checkForUpdates) => patch({ checkForUpdates })}
           />
           <p className="pt-3 text-xs leading-relaxed text-muted-foreground">{t(settings.language, "settings.codecHint")}</p>
           <div className="flex flex-wrap gap-2 pt-2">
@@ -768,6 +776,17 @@ export function SettingsPanel({
       <p className="text-center text-xs text-muted-foreground">
         {t(settings.language, "settings.version")}
         {appVersion ? ` v${appVersion}` : ""}
+        {latestVersion ? (
+          <> ·{" "}
+            <button
+              type="button"
+              className="font-medium text-primary-ink hover:underline"
+              onClick={() => void openUrl("https://github.com/5456SoDa/iris-rust-power-window-11/releases").catch(() => undefined)}
+            >
+              {t(settings.language, "settings.updateAvailable", { version: latestVersion })}
+            </button>
+          </>
+        ) : null}
       </p>
     </div>
   );

@@ -47,6 +47,7 @@ struct Slot {
     fit: Fit,
     state: RunState,
     message: Option<String>,
+    accent_hex: Option<String>,
     user_paused: bool,
     auto_paused: bool,
     last_ms: Option<u32>,
@@ -449,6 +450,20 @@ fn asset_size(asset: &Asset) -> (u32, u32) {
     }
 }
 
+fn asset_accent_hex(asset: &Asset) -> Option<String> {
+    match asset {
+        Asset::Still(texture) => crate::load::average_texture_hex(texture),
+        Asset::Video(player) => player
+            .peek_frame()
+            .and_then(|frame| crate::load::average_frame_hex(&frame)),
+        Asset::Scene(scene) => scene
+            .package
+            .images
+            .first()
+            .and_then(|image| crate::load::average_texture_hex(image)),
+    }
+}
+
 fn yuv_of(frame: &DecodedVideoFrame) -> YuvFrame<'_> {
     match &frame.picture {
         Picture::Yuv420 { y, u, v, matrix } => YuvFrame::Yuv420 {
@@ -741,6 +756,7 @@ impl App {
                         },
                         state: slot.state,
                         message: slot.message.clone(),
+                        accent_hex: slot.accent_hex.clone(),
                     },
                 )
             })
@@ -755,6 +771,7 @@ impl App {
                     },
                     state: slot.state,
                     message: slot.message.clone(),
+                    accent_hex: None,
                 },
             ));
         }
@@ -768,6 +785,7 @@ impl App {
                     },
                     state: slot.state,
                     message: slot.message.clone(),
+                    accent_hex: slot.accent_hex.clone(),
                 },
             ));
         }
@@ -948,6 +966,9 @@ impl App {
             None => (0, "desktop".to_owned(), true),
         };
         crate::desktop_bg::apply_image(path, config.scale)?;
+        let accent_hex = crate::load::load_source(path)
+            .ok()
+            .and_then(|texture| crate::load::average_texture_hex(&texture));
         self.desktop = Some(crate::desktop_bg::DesktopBackground {
             index,
             connector,
@@ -955,6 +976,7 @@ impl App {
             config: config.clone(),
             state: RunState::Playing,
             message: Some("Set as the GNOME desktop background.".to_owned()),
+            accent_hex,
         });
         self.remember(&config);
         Ok(ResponseBody::Ack)
@@ -1051,6 +1073,8 @@ impl App {
                 message: message.clone(),
                 user_paused: false,
                 auto_paused: false,
+                opened_at: Instant::now(),
+                load_ok: false,
                 instance,
             },
         );
@@ -1141,6 +1165,26 @@ impl App {
         if !playing {
             return;
         }
+        let pending: Vec<u32> = self
+            .webs
+            .iter()
+            .filter(|(_, s)| s.state == RunState::Playing && !s.load_ok)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in pending {
+            if let Some(slot) = self.webs.get_mut(&id) {
+                let finished = slot.instance.entry_finished();
+                let blocked = slot.instance.entry_blocked();
+                crate::loader::probe_entry(slot, finished, blocked);
+            }
+        }
+        let playing = self
+            .webs
+            .values()
+            .any(|slot| slot.state == RunState::Playing);
+        if !playing {
+            return;
+        }
         let audio = iris_scene::AudioEngine::shared().snapshot();
         let telemetry = self.telemetry.snapshot();
         for slot in self.webs.values_mut() {
@@ -1201,6 +1245,7 @@ impl App {
                 return Err(err);
             }
             slot.config = config.clone();
+            slot.accent_hex = asset_accent_hex(&asset);
             slot.asset = asset;
             slot.clock = MediaClock::new(config.playback.rate);
             slot.fit = fit;
@@ -1304,6 +1349,7 @@ impl App {
             }
         }
         let (image_width, image_height) = asset_size(&asset);
+        let accent_hex = asset_accent_hex(&asset);
         let delta = frame_delta(None, 0, config.playback.rate);
         let pointer = self.pointer;
         let initial = if let Asset::Scene(scene) = &mut asset {
@@ -1365,6 +1411,7 @@ impl App {
                 fit,
                 state: RunState::Playing,
                 message: None,
+                accent_hex,
                 user_paused: false,
                 auto_paused: false,
                 last_ms: None,

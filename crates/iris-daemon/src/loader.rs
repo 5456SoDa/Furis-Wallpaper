@@ -4,7 +4,9 @@
 //! `project.json` says `"type": "web"`, or a directory that is only an
 //! `index.html`, is opened as a [`iris_web::WebWallpaperInstance`].
 
-use iris_core::{RunState, ScaleMode, WallpaperConfig, WallpaperSource};
+use std::time::{Duration, Instant};
+
+use iris_core::{log_dir, RunState, ScaleMode, WallpaperConfig, WallpaperSource};
 use iris_scene::AudioFftData;
 use iris_telemetry::TelemetrySnapshot;
 
@@ -20,6 +22,13 @@ pub(crate) struct WebSlot {
     pub message: Option<String>,
     pub user_paused: bool,
     pub auto_paused: bool,
+    /// Set when the slot is created. The load probe compares entry page
+    /// results against this instant for a short window only.
+    pub opened_at: Instant,
+    /// True once the entry page is known to have loaded (or the probe
+    /// window passed with no finished event on a platform that never
+    /// fires one), so the probe stops asking.
+    pub load_ok: bool,
     pub instance: iris_web::WebWallpaperInstance,
 }
 
@@ -81,11 +90,43 @@ pub(crate) fn codec_error(native: &Error, web: &Error) -> Error {
     ))
 }
 
+/// How long [probe_entry] waits for the entry page to finish loading
+/// before it reports the wallpaper as failed.
+pub(crate) const ENTRY_LOAD_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Watch one web slot whose page may still be blank.
+///
+/// `finished` means the entry page loaded. `blocked` means navigation to
+/// it was refused or its file was missing, which fails immediately without
+/// waiting. If neither arrives within [`ENTRY_LOAD_TIMEOUT`] the page is
+/// stuck blank (the old v0.1.5 bug), so report it as failed.
+pub(crate) fn probe_entry(slot: &mut WebSlot, finished: bool, blocked: bool) {
+    if slot.state != RunState::Playing || slot.load_ok {
+        return;
+    }
+    if finished {
+        slot.load_ok = true;
+        return;
+    }
+    if blocked || slot.opened_at.elapsed() >= ENTRY_LOAD_TIMEOUT {
+        slot.load_ok = true;
+        slot.state = RunState::Failed;
+        slot.message = Some(format!(
+            "This web wallpaper did not load (blank page). See the log folder \"{}\" for details.",
+            log_dir().display()
+        ));
+        tracing::warn!("{}", slot.message.as_deref().unwrap_or_default());
+    }
+}
+
 /// Push the latest spectrum and telemetry while the slot is playing.
 ///
 /// Also pushes the effective FPS cap (wallpaper cap, lowered on battery) so
 /// the page can throttle video and GIF. `set_fps_cap` drops repeats.
 pub(crate) fn drive(slot: &mut WebSlot, audio: &AudioFftData, telemetry: &TelemetrySnapshot) {
+    let finished = slot.instance.entry_finished();
+    let blocked = slot.instance.entry_blocked();
+    probe_entry(slot, finished, blocked);
     if slot.state != RunState::Playing {
         return;
     }
@@ -125,6 +166,9 @@ pub(crate) fn user_resume(slot: &mut WebSlot) {
         slot.state = RunState::Failed;
         return;
     }
+    // A resume is a fresh load attempt: grant the probe a new window.
+    slot.opened_at = Instant::now();
+    slot.load_ok = false;
     slot.state = RunState::Playing;
     slot.message = Some(NOTE_PLAYING.to_owned());
     slot.instance.set_paused(false);
@@ -163,6 +207,8 @@ pub(crate) fn apply_policy(
         crate::policy::ContextStep::AutoResume => {
             slot.auto_paused = false;
             if slot.state == RunState::Paused && slot.instance.launched() {
+                slot.opened_at = Instant::now();
+                slot.load_ok = false;
                 slot.state = RunState::Playing;
                 slot.message = Some(NOTE_PLAYING.to_owned());
                 slot.instance.set_paused(false);

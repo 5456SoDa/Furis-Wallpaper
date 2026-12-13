@@ -318,6 +318,11 @@ pub struct WallpaperStatus {
     /// Failure detail when [`RunState::Failed`].
     #[serde(default)]
     pub message: Option<String>,
+    /// Mean colour of the wallpaper image as `#rrggbb`, when the daemon
+    /// could read one (still image, GIF, or video frame). `None` for web,
+    /// scene wallpapers, and older daemons.
+    #[serde(default)]
+    pub accent_hex: Option<String>,
 }
 
 /// A call the manager can make.

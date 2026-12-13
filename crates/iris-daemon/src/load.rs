@@ -441,6 +441,125 @@ fn safe_relative(raw: &str) -> Option<String> {
     }
 }
 
+/// Mean colour of RGBA pixels as an `#rrggbb` string, sampled on a grid
+/// so a 4K frame costs a few thousand reads, not a full pass.
+pub(crate) fn average_rgba_hex(width: u32, height: u32, rgba: &[u8]) -> Option<String> {
+    if width == 0 || height == 0 || rgba.len() < 4 {
+        return None;
+    }
+    let step_x = (width / 64).max(1);
+    let step_y = (height / 64).max(1);
+    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
+    let mut y = 0u32;
+    while y < height {
+        let mut x = 0u32;
+        while x < width {
+            let i = ((y as usize) * (width as usize) + x as usize) * 4;
+            if i + 2 < rgba.len() && rgba[i + 3] > 0 {
+                r += u64::from(rgba[i]);
+                g += u64::from(rgba[i + 1]);
+                b += u64::from(rgba[i + 2]);
+                n += 1;
+            }
+            x += step_x;
+        }
+        y += step_y;
+    }
+    if n == 0 {
+        return None;
+    }
+    Some(format!(
+        "#{:02x}{:02x}{:02x}",
+        (r / n) as u8,
+        (g / n) as u8,
+        (b / n) as u8
+    ))
+}
+
+/// Mean colour of a decoded texture.
+pub(crate) fn average_texture_hex(texture: &DecodedTexture) -> Option<String> {
+    average_rgba_hex(texture.width, texture.height, &texture.rgba)
+}
+
+/// Mean colour of one decoded video frame, converted from YUV.
+///
+/// The Y plane is sampled on a grid from its own stride; the chroma
+/// planes are sampled at the matching 4:2:0 positions. Limited range.
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn average_frame_hex(frame: &iris_video::DecodedVideoFrame) -> Option<String> {
+    use iris_video::Picture;
+    fn plane_at(plane: &iris_video::Plane, x: u32, y: u32) -> Option<u8> {
+        let idx = (y as usize) * plane.stride + x as usize;
+        plane.bytes.get(idx).copied()
+    }
+    let (y_plane, u_plane, v_plane, matrix) = match &frame.picture {
+        Picture::Yuv420 { y, u, v, matrix } => (y, Some(u), Some(v), *matrix),
+        Picture::Nv12 { y, uv, matrix } => (y, Some(uv), None, *matrix),
+    };
+    let (w, h) = (y_plane.width, y_plane.height);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let step_x = (w / 64).max(1);
+    let step_y = (h / 64).max(1);
+    let (mut r, mut g, mut b, mut n) = (0f64, 0f64, 0f64, 0u64);
+    let mut y = 0u32;
+    while y < h {
+        let mut x = 0u32;
+        while x < w {
+            if let Some(yv) = plane_at(y_plane, x, y) {
+                let (cb, cr) = match (&frame.picture, u_plane, v_plane) {
+                    (Picture::Yuv420 { .. }, Some(u), Some(v)) => {
+                        (plane_at(u, x / 2, y / 2), plane_at(v, x / 2, y / 2))
+                    }
+                    (Picture::Nv12 { .. }, Some(uv), None) => {
+                        let idx = ((y / 2) as usize) * uv.stride + ((x / 2) as usize) * 2;
+                        (uv.bytes.get(idx).copied(), uv.bytes.get(idx + 1).copied())
+                    }
+                    _ => (None, None),
+                };
+                if let (Some(cb), Some(cr)) = (cb, cr) {
+                    let (rr, gg, bb) = yuv_to_rgb(yv, cb, cr, matrix);
+                    r += rr;
+                    g += gg;
+                    b += bb;
+                    n += 1;
+                }
+            }
+            x += step_x;
+        }
+        y += step_y;
+    }
+    if n == 0 {
+        return None;
+    }
+    Some(format!(
+        "#{:02x}{:02x}{:02x}",
+        (r / n as f64).round().clamp(0.0, 255.0) as u8,
+        (g / n as f64).round().clamp(0.0, 255.0) as u8,
+        (b / n as f64).round().clamp(0.0, 255.0) as u8
+    ))
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn yuv_to_rgb(y: u8, cb: u8, cr: u8, matrix: iris_video::Matrix) -> (f64, f64, f64) {
+    let yy = ((f64::from(y) - 16.0) * 255.0 / 219.0).max(0.0);
+    let u = f64::from(cb) - 128.0;
+    let v = f64::from(cr) - 128.0;
+    let (kr, kb) = match matrix {
+        iris_video::Matrix::Bt601 => (1.402, 1.772),
+        iris_video::Matrix::Bt709 => (1.5748, 1.8556),
+    };
+    let (kr_y, kg_y, kb_y) = match matrix {
+        iris_video::Matrix::Bt601 => (0.299, 0.587, 0.114),
+        iris_video::Matrix::Bt709 => (0.2126, 0.7152, 0.0722),
+    };
+    let r = yy + kr * v;
+    let b = yy + kb * u;
+    let g = (yy - kr_y * r - kb_y * b) / kg_y;
+    (r, g, b)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;

@@ -35,6 +35,7 @@ pub(crate) struct DesktopBackground {
     pub config: WallpaperConfig,
     pub state: RunState,
     pub message: Option<String>,
+    pub accent_hex: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

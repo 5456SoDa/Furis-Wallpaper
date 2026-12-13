@@ -50,6 +50,7 @@ pub fn run() {
             gnome::gnome_extension_status,
             gnome::install_gnome_extension,
             import_url::import_media_url,
+            commands::check_latest_release,
         ])
         .setup(move |app| {
             commands::ensure_autostart_once();

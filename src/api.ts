@@ -89,6 +89,11 @@ export function daemonLogDir(): Promise<string> {
   return invoke<string>("daemon_log_dir");
 }
 
+/** Latest release tag newer than this build, or null. Silent when offline. */
+export function checkLatestRelease(): Promise<string | null> {
+  return invoke<string | null>("check_latest_release").catch(() => null);
+}
+
 export interface LibraryThumb {
   path: string;
   preview_data_url: string | null;

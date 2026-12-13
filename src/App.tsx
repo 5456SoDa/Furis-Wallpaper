@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   advancePlaylist,
+  checkLatestRelease,
   errorText,
   getPlaylist,
   inspectPackage,
@@ -13,6 +14,7 @@ import { ImportLink } from "./components/ImportLink";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { LibraryView } from "./components/LibraryView";
 import { NowPlayingBar } from "./components/NowPlayingBar";
+import { OnboardingModal } from "./components/OnboardingModal";
 import { PlaylistPanel } from "./components/PlaylistPanel";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -20,6 +22,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ToastStack } from "./components/ToastStack";
 import { TopBar } from "./components/TopBar";
 import { Button, ErrorBanner } from "./components/ui/Primitives";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useDaemon } from "./hooks/useDaemon";
 import { useToasts } from "./hooks/useToasts";
 import { useWallpaper } from "./hooks/useWallpaper";
@@ -81,6 +84,8 @@ function App() {
   const [page, setPage] = useState<PageId>("library");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [latestVersion, setLatestVersion] = useState<string | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
 
   const [settings, setSettings] = useState<ManagerSettings>(() => loadSettings());
   const [scope, setScope] = useState<MonitorTarget>({ kind: "all" });
@@ -98,6 +103,66 @@ function App() {
   useEffect(() => {
     saveSettings(settings);
   }, [settings]);
+
+  // Check for a newer release at most once a day, silent when offline.
+  useEffect(() => {
+    if (!settings.checkForUpdates) return;
+    const KEY = "iris.updatecheck.v1";
+    try {
+      const raw = localStorage.getItem(KEY);
+      const last = raw ? Number(raw) : 0;
+      if (Number.isFinite(last) && Date.now() - last < 86_400_000) return;
+    } catch {
+      // Storage unavailable: fall through and check.
+    }
+    try {
+      localStorage.setItem(KEY, String(Date.now()));
+    } catch {
+      // Ignore storage failures.
+    }
+    let cancelled = false;
+    void checkLatestRelease().then((tag) => {
+      if (!cancelled && tag) setLatestVersion(tag);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.checkForUpdates]);
+
+  // Mean colour reported by the daemon for the active wallpaper.
+  // Web wallpapers report none, so the chosen accent is used instead.
+  const daemonTint = useMemo(() => {
+    const rows = daemon.wallpapers;
+    const row =
+      rows.find((r) => r.accent_hex) ??
+      rows.find((r) => r.state === "playing") ??
+      rows[0];
+    return row?.accent_hex ?? null;
+  }, [daemon.wallpapers]);
+
+  // Warn once per wallpaper that transitions to failed.
+  const failedToastRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    for (const row of daemon.wallpapers) {
+      const key = `${row.id}|${row.message ?? ""}`;
+      if (row.state === "failed" && !failedToastRef.current.has(key)) {
+        failedToastRef.current.add(key);
+        toasts.push(
+          "error",
+          t(settingsRef.current.language, "app.wallpaperFailedToast"),
+          row.message ?? t(settingsRef.current.language, "app.wallpaperFailedHint"),
+        );
+      }
+    }
+    const live = new Set(
+      daemon.wallpapers
+        .filter((row) => row.state === "failed")
+        .map((row) => `${row.id}|${row.message ?? ""}`),
+    );
+    for (const key of [...failedToastRef.current]) {
+      if (!live.has(key)) failedToastRef.current.delete(key);
+    }
+  }, [daemon.wallpapers, toasts]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -157,7 +222,9 @@ function App() {
       root.style.setProperty("--accent", `color-mix(in oklab, ${accent} 16%, transparent)`);
       root.style.setProperty("--accent-foreground", ink);
       if (settings.tintWithWallpaper) {
-        root.style.setProperty("--background", `color-mix(in oklab, ${accent} ${dark ? 10 : 6}%, ${dark ? "#0C0E13" : "#F6F7F9"})`);
+        const tintSource =
+          daemonTint && isHexColour(daemonTint) ? daemonTint : accent;
+        root.style.setProperty("--background", `color-mix(in oklab, ${tintSource} ${dark ? 10 : 6}%, ${dark ? "#0C0E13" : "#F6F7F9"})`);
       } else {
         root.style.removeProperty("--background");
       }
@@ -168,7 +235,7 @@ function App() {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
-  }, [settings.accentColor, settings.theme, settings.tintWithWallpaper]);
+  }, [settings.accentColor, settings.theme, settings.tintWithWallpaper, daemonTint]);
 
   const updateSettings = useCallback((partial: Partial<ManagerSettings>) => {
     setSettings((current) => ({ ...current, ...partial }));
@@ -593,6 +660,26 @@ function App() {
           language={settings.language}
         />
 
+        {latestVersion && !updateDismissed ? (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary/10 px-4 py-2 text-sm text-foreground lg:px-6">
+            <span>{t(settings.language, "update.available", { version: latestVersion })}</span>
+            <button
+              type="button"
+              className="font-medium text-primary-ink hover:underline"
+              onClick={() => void openUrl("https://github.com/5456SoDa/iris-rust-power-window-11/releases").catch(() => undefined)}
+            >
+              {t(settings.language, "update.openDownloads")}
+            </button>
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground"
+              onClick={() => setUpdateDismissed(true)}
+            >
+              {t(settings.language, "update.dismiss")}
+            </button>
+          </div>
+        ) : null}
+
         <main className="scroll-stable min-h-0 flex-1 overflow-y-auto px-4 py-5 lg:px-6">
           {!daemon.loading && (!daemon.running || daemon.error) ? (
             <div className="mb-5">
@@ -751,6 +838,7 @@ function App() {
               daemonBusy={daemon.reconnecting}
               onRestartDaemon={handleRestartDaemon}
               onStopDaemon={handleStopDaemon}
+              latestVersion={latestVersion}
             />
           ) : null}
         </main>
@@ -775,6 +863,11 @@ function App() {
       <DropOverlay language={settings.language} onDropPaths={(paths) => void handleDropPaths(paths)} />
       <ToastStack language={settings.language} toasts={toasts.toasts} onDismiss={toasts.dismiss} />
       <ShortcutsModal language={settings.language} open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <OnboardingModal
+        language={settings.language}
+        open={!settings.onboardingSeen}
+        onClose={() => updateSettings({ onboardingSeen: true })}
+      />
     </div>
   );
 }

@@ -6,6 +6,28 @@ Lumora uses a two-part version: `0.1.x` is a patch line.
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-13
+
+### Added
+
+- The manager now checks GitHub for a newer release once a day at startup
+  (silent when offline). A new release shows a small bar under the top bar
+  and a link on the Settings version line. Turn it off in Settings; GitHub
+  sees your IP address when the check runs.
+- First-run tour: three short steps (pick a folder, apply the first
+  wallpaper, react-to-mouse). Existing users are not shown it again.
+- The daemon reports the mean colour of still images, GIFs and video
+  frames (`accent_hex`). With "Tint the window with the wallpaper colour"
+  on, the window background follows the real wallpaper colour; web
+  wallpapers keep your chosen accent colour.
+
+### Fixed
+
+- A web wallpaper whose entry page never loads (or is missing) is now
+  reported as `failed` within 10 seconds instead of silent `playing`.
+  The bottom bar shows the full message with an "Open log folder" button,
+  and a one-time toast fires when a wallpaper turns failed.
+
 ## [0.1.6] - 2026-12-13
 
 ### Fixed
@@ -19,6 +41,8 @@ Lumora uses a two-part version: `0.1.x` is a patch line.
   hosts such as `http://iris.wallpaper.evil.com/`). Page-load and
   navigation outcomes are logged so a blank wallpaper is diagnosable
   from the daemon log.
+
+> **Warning: do not download v0.1.5.** This release has a bug: web wallpapers stay blank on Windows. Use [v0.1.6](https://github.com/5456SoDa/iris-rust-power-window-11/releases/tag/v0.1.6) instead.
 
 ## [0.1.5] - 2026-12-13
 

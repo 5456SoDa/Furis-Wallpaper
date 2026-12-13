@@ -1140,3 +1140,67 @@ mod tests {
 pub fn daemon_log_dir() -> String {
     iris_core::log_dir().display().to_string()
 }
+
+const RELEASES_LATEST_URL: &str =
+    "https://api.github.com/repos/5456SoDa/iris-rust-power-window-11/releases/latest";
+
+/// Compare dotted numeric versions ("0.1.6" < "0.1.7"). Returns -1, 0, 1.
+/// Missing parts count as 0. Non-numeric parts stop the comparison there.
+pub(crate) fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let pa: Vec<&str> = a.trim_start_matches('v').split('.').collect();
+    let pb: Vec<&str> = b.trim_start_matches('v').split('.').collect();
+    let len = pa.len().max(pb.len());
+    for i in 0..len {
+        let na = pa.get(i).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let nb = pb.get(i).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        match na.cmp(&nb) {
+            Ordering::Equal => continue,
+            other => return other,
+        }
+    }
+    Ordering::Equal
+}
+
+/// Latest release tag from GitHub, or None when offline or not newer.
+#[tauri::command]
+pub async fn check_latest_release() -> Option<String> {
+    let current = env!("CARGO_PKG_VERSION");
+    let client = reqwest::Client::builder()
+        .user_agent(concat!("lumora/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .ok()?;
+    let resp = client.get(RELEASES_LATEST_URL).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let text = resp.text().await.ok()?;
+    let body: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let tag = body
+        .get("tag_name")?
+        .as_str()?
+        .trim()
+        .trim_start_matches('v');
+    if compare_versions(tag, current) == std::cmp::Ordering::Greater {
+        Some(tag.to_owned())
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::compare_versions;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn version_order() {
+        assert_eq!(compare_versions("0.1.6", "0.1.7"), Ordering::Less);
+        assert_eq!(compare_versions("0.1.7", "0.1.6"), Ordering::Greater);
+        assert_eq!(compare_versions("0.1.6", "0.1.6"), Ordering::Equal);
+        assert_eq!(compare_versions("v0.1.6", "0.1.6"), Ordering::Equal);
+        assert_eq!(compare_versions("0.2", "0.1.9"), Ordering::Greater);
+        assert_eq!(compare_versions("1.0.0", "0.9.9"), Ordering::Greater);
+    }
+}

@@ -99,6 +99,16 @@ impl WebWallpaperInstance {
         self.warning.as_deref()
     }
 
+    /// The entry page finished loading. `false` while it is still blank.
+    pub fn entry_finished(&self) -> bool {
+        self.host.as_ref().is_some_and(|host| host.entry_finished())
+    }
+
+    /// Navigation to the entry page was refused or its file was missing.
+    pub fn entry_blocked(&self) -> bool {
+        self.host.as_ref().is_some_and(|host| host.entry_blocked())
+    }
+
     /// Move the desktop window. A missing webview ignores the call.
     pub fn place(&mut self, bounds: Bounds) {
         if let Some(host) = &self.host {
@@ -284,7 +294,7 @@ mod tests {
         assert!(SHIM.contains("applyGeneralProperties"));
         assert!(SHIM.contains("window.iris"));
         assert!(SHIM.contains("window.ipc.postMessage"));
-        assert!(SHIM.contains("0.1.5"));
+        assert!(SHIM.contains("0.1.7"));
     }
 
     #[test]

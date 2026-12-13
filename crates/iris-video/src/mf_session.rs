@@ -179,6 +179,12 @@ impl VideoPlayer {
         })
     }
 
+    /// Borrow the oldest buffered frame without consuming it.
+    pub fn peek_frame(&self) -> Option<DecodedVideoFrame> {
+        let state = lock(&self.inner.shared);
+        state.queue.front().cloned()
+    }
+
     pub fn warmup(&self) -> Option<DecodedVideoFrame> {
         let mut state = lock(&self.inner.shared);
         let frame = state.queue.pop_front()?;

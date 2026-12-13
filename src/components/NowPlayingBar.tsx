@@ -1,4 +1,6 @@
 import type { ManagerSettings } from "../settings";
+import { daemonLogDir } from "../api";
+import { openPath } from "@tauri-apps/plugin-opener";
 import type { MonitorTarget, WallpaperStatus } from "../types";
 import { targetLabel, wallpaperDisplayTitle } from "../types";
 import {
@@ -53,6 +55,15 @@ export function NowPlayingBar({
   const isPlaying = status?.state === "playing";
   const activeTitle = status ? wallpaperDisplayTitle(status.id) : t(settings.language, "now.noWallpaper");
 
+  const onOpenLogs = async () => {
+    try {
+      const dir = await daemonLogDir();
+      await openPath(dir);
+    } catch {
+      // The bar already shows the failure; opening the folder is best effort.
+    }
+  };
+
   return (
     <footer className="glass-chrome flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2.5 lg:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -81,13 +92,20 @@ export function NowPlayingBar({
               ) : null}
             </div>
             {status?.message ? (
-              <p
-                className={`truncate text-xs ${
-                  isFailed ? "text-destructive" : "text-muted-foreground"
-                }`}
-              >
-                {status.message}
-              </p>
+              isFailed ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <p className="text-xs text-destructive">{status.message}</p>
+                  <button
+                    type="button"
+                    onClick={() => void onOpenLogs()}
+                    className="text-xs font-medium text-primary-ink hover:underline"
+                  >
+                    {t(settings.language, "now.openLogFolder")}
+                  </button>
+                </div>
+              ) : (
+                <p className="truncate text-xs text-muted-foreground">{status.message}</p>
+              )
             ) : (
               <p className="hidden truncate tabular-nums text-xs text-muted-foreground sm:block">
                 {t(settings.language, "now.scale")} {settings.scale} · {t(settings.language, "now.rate")} {settings.rate}× ·{" "}{settings.muted ? t(settings.language, "now.muted") : `t(settings.language, "now.vol") ${Math.round(settings.volume * 100)}%`}

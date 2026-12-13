@@ -37,6 +37,10 @@ export interface ManagerSettings {
   reactToMouse: boolean;
   /** Tint the window background with the wallpaper accent colour. */
   tintWithWallpaper: boolean;
+  /** Check GitHub for a newer release once a day at startup. */
+  checkForUpdates: boolean;
+  /** First-run tour already shown (existing users default to true). */
+  onboardingSeen: boolean;
   favorites: SavedWallpaper[];
   recent: SavedWallpaper[];
   playlist: SavedWallpaper[];
@@ -151,6 +155,8 @@ export const defaultSettings: ManagerSettings = {
   audioReactive: false,
   reactToMouse: true,
   tintWithWallpaper: false,
+  checkForUpdates: true,
+  onboardingSeen: false,
   favorites: [],
   recent: [],
   playlist: [],
@@ -226,6 +232,15 @@ export function loadSettings(): ManagerSettings {
     }
     if (typeof next.tintWithWallpaper !== "boolean") {
       next.tintWithWallpaper = false;
+    }
+    if (typeof next.checkForUpdates !== "boolean") {
+      next.checkForUpdates = true;
+    }
+    // Existing users already have settings saved, so do not show the tour.
+    if (typeof parsed.onboardingSeen !== "boolean") {
+      next.onboardingSeen = true;
+    } else {
+      next.onboardingSeen = parsed.onboardingSeen;
     }
     if (
       next.gpuPreference !== "auto" &&
