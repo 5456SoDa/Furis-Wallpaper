@@ -36,4 +36,4 @@ iris-pkg = { path = "../crates/iris-pkg" }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 image = { workspace = true }
-reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
