@@ -135,6 +135,8 @@ pub(crate) fn report(hub: &Hub) -> TelemetryReport {
         on_battery: snap.on_battery,
         charging: snap.charging,
         fullscreen: hub.is_fullscreen_app_active(),
+        engine_cpu: snap.engine_cpu,
+        engine_ram_used: snap.engine_ram_used,
     }
 }
 

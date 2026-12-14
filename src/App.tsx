@@ -5,8 +5,12 @@ import {
   errorText,
   getPlaylist,
   inspectPackage,
+  loadManagerState,
+  saveCollectionsCmd,
+  saveSettingsCmd,
   setPlaylist,
   setPointer,
+  setWindowGlass,
 } from "./api";
 import { DisplaySelector } from "./components/DisplaySelector";
 import { DropOverlay } from "./components/DropOverlay";
@@ -23,18 +27,19 @@ import { ToastStack } from "./components/ToastStack";
 import { TopBar } from "./components/TopBar";
 import { Button, ErrorBanner } from "./components/ui/Primitives";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useDaemon } from "./hooks/useDaemon";
-import { useToasts } from "./hooks/useToasts";
+import { useDaemonPolling } from "./hooks/useDaemonStore";
 import { useWallpaper } from "./hooks/useWallpaper";
+import { TitleBar } from "./components/TitleBar";
+import { useDaemonStore, useSettingsStore, useToastStore, useUiStore } from "./store";
 import { t } from "./i18n";
 import {
+  GLASS_PRESETS,
   isHexColour,
   loadSettings,
   mixColour,
   onAccent,
   readableAccent,
   rememberWallpaper,
-  saveSettings,
   toggleSaved,
   type ManagerSettings,
   type SavedWallpaper,
@@ -77,20 +82,42 @@ function savedFromInspection(item: { path: string; kind: string; title: string }
 }
 
 function App() {
-  const daemon = useDaemon();
+  const { refresh: daemonRefresh, reconnect, stop: daemonStop } = useDaemonPolling();
+  const monitors = useDaemonStore((s) => s.monitors);
+  const wallpapers = useDaemonStore((s) => s.wallpapers);
+  const telemetry = useDaemonStore((s) => s.telemetry);
+  const cpuHistory = useDaemonStore((s) => s.cpuHistory);
+  const ramHistory = useDaemonStore((s) => s.ramHistory);
+  const daemonRunning = useDaemonStore((s) => s.running);
+  const daemonLoading = useDaemonStore((s) => s.loading);
+  const daemonReconnecting = useDaemonStore((s) => s.reconnecting);
+  const daemonError = useDaemonStore((s) => s.error);
+  const daemon = {
+    monitors, wallpapers, telemetry, cpuHistory, ramHistory,
+    running: daemonRunning, loading: daemonLoading, reconnecting: daemonReconnecting, error: daemonError,
+    refresh: daemonRefresh, reconnect, stop: daemonStop,
+  };
   const wallpaper = useWallpaper();
-  const toasts = useToasts();
-
-  const [page, setPage] = useState<PageId>("library");
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const toasts = useToastStore();
+  const page = useUiStore((s) => s.page);
+  const setPage = useUiStore((s) => s.setPage);
+  const mobileNavOpen = useUiStore((s) => s.mobileNavOpen);
+  const setMobileNavOpen = useUiStore((s) => s.setMobileNavOpen);
+  const shortcutsOpen = useUiStore((s) => s.shortcutsOpen);
+  const setShortcutsOpen = useUiStore((s) => s.setShortcutsOpen);
+  const setDetailOpenStore = useUiStore((s) => s.setDetailOpen);
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
 
-  const [settings, setSettings] = useState<ManagerSettings>(() => loadSettings());
-  const [scope, setScope] = useState<MonitorTarget>({ kind: "all" });
+  const settings = useSettingsStore((s) => s.settings);
+  const setSettings = useSettingsStore((s) => s.setSettings);
+  const hydrated = useSettingsStore((s) => s.hydrated);
+  const setHydrated = useSettingsStore((s) => s.setHydrated);
+  const scope = useUiStore((s) => s.scope);
+  const setScope = useUiStore((s) => s.setScope);
   const [inspection, setInspection] = useState<Inspection | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const detailOpen = useUiStore((s) => s.detailOpen);
+  const setDetailOpen = setDetailOpenStore;
   const lastCardRef = useRef<Element | null>(null);
   const [countdownSeconds, setCountdownSeconds] = useState<number | null>(null);
 
@@ -101,10 +128,88 @@ function App() {
   settingsRef.current = settings;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
+  const daemonRef = useRef(daemon);
+  daemonRef.current = daemon;
 
+  // Hydrate from SQLite once; import legacy localStorage on first launch.
   useEffect(() => {
-    saveSettings(settings);
-  }, [settings]);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const persisted = await loadManagerState();
+        if (cancelled) return;
+        const hasRow = persisted.settings.onboardingSeen || persisted.favorites.length > 0 || persisted.playlist.length > 0 || persisted.recent.length > 0;
+        if (!hasRow) {
+          const legacy = loadSettings();
+          try {
+            const { importLegacySettings } = await import("./api");
+            await importLegacySettings(legacy, legacy.favorites, legacy.recent, legacy.playlist, {
+              enabled: legacy.playlistEnabled,
+              minutes: legacy.playlistMinutes,
+              seconds: legacy.playlistSeconds,
+              shuffle: legacy.shufflePlaylist,
+            });
+            if (!cancelled) setSettings(legacy);
+          } catch {
+            if (!cancelled) setSettings(legacy);
+          }
+        } else {
+          setSettings({
+            ...persisted.settings,
+            favorites: persisted.favorites,
+            recent: persisted.recent,
+            playlist: persisted.playlist,
+            playlistEnabled: persisted.playlistMeta.enabled,
+            playlistMinutes: persisted.playlistMeta.minutes,
+            playlistSeconds: persisted.playlistMeta.seconds,
+            shufflePlaylist: persisted.playlistMeta.shuffle,
+          });
+        }
+      } catch {
+        if (!cancelled) setSettings(loadSettings());
+      } finally {
+        if (!cancelled) setHydrated(true);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [setSettings, setHydrated]);
+
+  // Persist to SQLite (debounced) once hydrated. localStorage is no longer
+  // written for settings; it only holds the first-launch import source.
+  useEffect(() => {
+    if (!hydrated) return;
+    const id = window.setTimeout(() => {
+      void saveSettingsCmd(settings).catch(() => {});
+      void saveCollectionsCmd(settings.favorites, settings.recent, settings.playlist, {
+        enabled: settings.playlistEnabled,
+        minutes: settings.playlistMinutes,
+        seconds: settings.playlistSeconds,
+        shuffle: settings.shufflePlaylist,
+      }).catch(() => {});
+    }, 250);
+    return () => window.clearTimeout(id);
+  }, [hydrated, settings]);
+
+  // Window glass (Mica/Acrylic) from the chosen preset + matching CSS tint.
+  useEffect(() => {
+    if (!hydrated) return;
+    void setWindowGlass(settings.glassPreset, settings.glassOpacity, true, settings.acrylic);
+    const preset = GLASS_PRESETS[settings.glassPreset] ?? GLASS_PRESETS[4];
+    const root = document.documentElement;
+    if (preset && settings.acrylic) {
+      const hex = preset.tintBase;
+      const r = parseInt(hex.slice(1, 3), 16);
+      const g = parseInt(hex.slice(3, 5), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+      root.style.setProperty("--glass-tint", `rgba(${r}, ${g}, ${b}, ${settings.glassOpacity})`);
+      root.style.setProperty("--glass-border-token", preset.borderGlass);
+      root.style.setProperty("--border-glass", preset.borderGlass);
+    } else {
+      root.style.removeProperty("--glass-tint");
+      root.style.removeProperty("--glass-border-token");
+      root.style.removeProperty("--border-glass");
+    }
+  }, [hydrated, settings.glassPreset, settings.glassOpacity, settings.acrylic]);
 
   // Check for a newer release at most once a day, silent when offline.
   useEffect(() => {
@@ -243,16 +348,15 @@ function App() {
   }, [settings.accentColor, settings.theme, settings.tintWithWallpaper, daemonTint]);
 
   const updateSettings = useCallback((partial: Partial<ManagerSettings>) => {
-    setSettings((current) => ({ ...current, ...partial }));
+    useSettingsStore.getState().patchSettings(partial);
   }, []);
 
   const cycleTheme = useCallback(() => {
     const order: ThemeMode[] = ["system", "light", "dark"];
-    setSettings((current) => {
-      const idx = order.indexOf(current.theme);
-      const next = order[(idx + 1) % order.length] ?? "system";
-      return { ...current, theme: next };
-    });
+    const current = useSettingsStore.getState().settings;
+    const idx = order.indexOf(current.theme);
+    const next = order[(idx + 1) % order.length] ?? "system";
+    useSettingsStore.getState().patchSettings({ theme: next });
   }, []);
 
   const buildConfig = useCallback(
@@ -304,10 +408,9 @@ function App() {
         return;
       }
 
-      setSettings((current) => ({
-        ...current,
-        recent: rememberWallpaper(current.recent, item, 12),
-      }));
+      useSettingsStore.getState().patchSettings({
+        recent: rememberWallpaper(useSettingsStore.getState().settings.recent, item, 12),
+      });
 
       try {
         await wallpaper.apply(target, config);
@@ -315,7 +418,7 @@ function App() {
         toasts.push(
           "success",
           t(settingsRef.current.language, "app.applied"),
-          `${item.title} ${t(settingsRef.current.language, "app.onTarget", { target: targetLabel(target, settingsRef.current.language) })}`,
+          `${item.title} ${t(settingsRef.current.language, "app.onTarget", { target: targetLabel(target, settingsRef.current.language, daemonRef.current.monitors) })}`,
         );
       } catch (err) {
         toasts.push("error", t(settingsRef.current.language, "app.applyFailed"), errorText(err));
@@ -326,7 +429,7 @@ function App() {
 
   const applyOne = useCallback(
     async (item: SavedWallpaper, target?: MonitorTarget) => {
-      setSettings((current) => ({ ...current, playlistEnabled: false }));
+      useSettingsStore.getState().patchSettings({ playlistEnabled: false });
       await applySaved(item, target);
     },
     [applySaved],
@@ -438,7 +541,7 @@ function App() {
         toasts.push(
           "info",
           paused ? t(settings.language, "app.pausedToast") : t(settings.language, "app.resumedToast"),
-          targetLabel(target, settings.language),
+          targetLabel(target, settings.language, monitors),
         );
       } catch (err) {
         toasts.push(
@@ -448,7 +551,7 @@ function App() {
         );
       }
     },
-    [daemon, toasts, wallpaper],
+    [daemon, monitors, toasts, wallpaper],
   );
 
   const handleClearTarget = useCallback(
@@ -456,12 +559,12 @@ function App() {
       try {
         await wallpaper.clear(target);
         await daemon.refresh();
-        toasts.push("info", t(settings.language, "app.clearedToast"), targetLabel(target, settings.language));
+        toasts.push("info", t(settings.language, "app.clearedToast"), targetLabel(target, settings.language, monitors));
       } catch (err) {
         toasts.push("error", t(settings.language, "app.clearFailed"), errorText(err));
       }
     },
-    [daemon, toasts, wallpaper],
+    [daemon, monitors, toasts, wallpaper],
   );
 
   const handleDropPaths = useCallback(
@@ -479,6 +582,27 @@ function App() {
     },
     [toasts],
   );
+
+  const [displayThumbs, setDisplayThumbs] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const paths = Array.from(new Set(daemon.wallpapers.map((r) => (r.id.startsWith("local:") ? r.id.slice(6) : r.id))));
+    const missing = paths.filter((p) => !displayThumbs[p]);
+    if (!missing.length) return;
+    let cancelled = false;
+    void import("./api")
+      .then(({ libraryThumbnails }) => libraryThumbnails(missing.slice(0, 48)))
+      .then((rows) => {
+        if (cancelled) return;
+        setDisplayThumbs((prev) => {
+          const next = { ...prev };
+          for (const row of rows) if (row.preview_data_url) next[row.path] = row.preview_data_url;
+          return next;
+        });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [daemon.wallpapers]);
 
   const scopeStatus = useMemo(
     () => wallpaperForTarget(scope, daemon.wallpapers),
@@ -504,10 +628,45 @@ function App() {
     );
   }, [activePath, inspection, settings.favorites, settings.playlist, settings.recent]);
 
+  // Live Tuning (spec 8.4 / step 3): tuning edits are global settings, so
+  // when the inspected wallpaper is the one playing on the current scope,
+  // re-apply it to the daemon shortly after the last change. No DB split.
+  const liveTuningTimer = useRef<number | null>(null);
+  const handleUpdateSettings = useCallback(
+    (partial: Partial<ManagerSettings>) => {
+      const next = { ...settingsRef.current, ...partial };
+      useSettingsStore.getState().setSettings(next);
+      const tuningKeys: (keyof ManagerSettings)[] = ["scale", "rate", "volume", "muted", "audioReactive"];
+      const touched = tuningKeys.some((k) => k in partial);
+      if (!touched) return;
+      const insp = inspection;
+      if (!insp || !isPlayableKind(insp.kind) || !daemonRef.current.running) return;
+      const playingHere = daemonRef.current.wallpapers.some(
+        (row) => (row.id.startsWith("local:") ? row.id.slice(6) : row.id) === insp.path && row.state === "playing",
+      );
+      if (!playingHere) return;
+      if (liveTuningTimer.current !== null) window.clearTimeout(liveTuningTimer.current);
+      const item = savedFromInspection(insp);
+      const target = scopeRef.current;
+      liveTuningTimer.current = window.setTimeout(() => {
+        liveTuningTimer.current = null;
+        void applySaved(item, target, next);
+      }, 350);
+    },
+    [applySaved, inspection],
+  );
+
+  const handleVolumeChange = useCallback(
+    (volume: number) => {
+      handleUpdateSettings({ volume });
+    },
+    [handleUpdateSettings],
+  );
+
   const handleToggleMute = useCallback(() => {
     const nextMuted = !settingsRef.current.muted;
     const nextSettings = { ...settingsRef.current, muted: nextMuted };
-    setSettings(nextSettings);
+    useSettingsStore.getState().setSettings(nextSettings);
     if (
       activeSavedMatch &&
       daemon.running &&
@@ -585,7 +744,7 @@ function App() {
 
       if (event.key === "?") {
         event.preventDefault();
-        setShortcutsOpen((prev) => !prev);
+        setShortcutsOpen(!useUiStore.getState().shortcutsOpen);
         return;
       }
 
@@ -627,7 +786,7 @@ function App() {
 
   return (
     <div
-      className="studio-ambient flex h-full bg-background text-foreground"
+      className="studio-ambient furis-window flex h-full flex-col text-foreground"
       onPointerMove={(event) => {
         const now = performance.now();
         if (now - pointerAt.current < 50) return;
@@ -636,6 +795,8 @@ function App() {
         void setPointer(event.clientX - bounds.left, event.clientY - bounds.top).catch(() => {});
       }}
     >
+      <TitleBar language={settings.language} />
+      <div className="flex min-h-0 min-w-0 flex-1">
       <Sidebar
         page={page}
         onSelectPage={setPage}
@@ -662,6 +823,11 @@ function App() {
         language={settings.language}
         onCycleTheme={cycleTheme}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        telemetry={daemon.telemetry}
+        onRestart={() => void handleRestartDaemon()}
+        settings={settings}
+        onGlassChange={(glassPreset, glassOpacity) => updateSettings({ glassPreset, glassOpacity, acrylic: true })}
+        onViewEngineDetails={() => setPage("displays")}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -674,6 +840,7 @@ function App() {
           canApply={canApply}
           applyPending={wallpaper.pending}
           onApply={() => void onApplyInspected()}
+          onAdd={() => setPage("import")}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onOpenDisplays={() => setPage("displays")}
           onSearchFocus={() => { setPage("library"); window.setTimeout(() => searchInputRef.current?.focus(), 0); }}
@@ -686,7 +853,7 @@ function App() {
             <button
               type="button"
               className="font-medium text-primary-ink hover:underline"
-              onClick={() => void openUrl("https://github.com/5456SoDa/iris-rust-power-window-11/releases").catch(() => undefined)}
+              onClick={() => void openUrl("https://github.com/5456SoDa/Furis-Wallpaper/releases").catch(() => undefined)}
             >
               {t(settings.language, "update.openDownloads")}
             </button>
@@ -700,7 +867,7 @@ function App() {
           </div>
         ) : null}
 
-        <main className="scroll-stable min-h-0 flex-1 overflow-y-auto px-4 py-5 lg:px-6">
+        <main className="scroll-stable min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 lg:px-6">
           {!daemon.loading && (!daemon.running || daemon.error) ? (
             <div className="mb-5">
               <ErrorBanner
@@ -734,7 +901,6 @@ function App() {
                 viewMode={settings.libraryViewMode}
                 onChangeViewMode={(libraryViewMode) => updateSettings({ libraryViewMode })}
                 onInspect={(next) => { lastCardRef.current = document.activeElement; setInspection(next); setDetailOpen(true); }}
-                onAdd={() => setPage("import")}
                 onApplyEntry={(entry) => {
                   if (!isPlayableKind(entry.kind)) return;
                   void applyOne({ path: entry.path, kind: entry.kind, title: entry.name });
@@ -745,10 +911,8 @@ function App() {
                     kind: entry.kind,
                     title: entry.name,
                   };
-                  setSettings((current) => ({
-                    ...current,
-                    favorites: toggleSaved(current.favorites, saved),
-                  }));
+                  const cur = useSettingsStore.getState().settings;
+                  useSettingsStore.getState().patchSettings({ favorites: toggleSaved(cur.favorites, saved) });
                 }}
                 onFolderChange={(path) => updateSettings({ libraryPath: path })}
                 onStartSlideshow={(items, everySeconds) => {
@@ -757,13 +921,12 @@ function App() {
                     kind: entry.kind,
                     title: entry.name,
                   }));
-                  setSettings((current) => ({
-                    ...current,
+                  useSettingsStore.getState().patchSettings({
                     playlist,
                     playlistEnabled: true,
                     playlistSeconds: everySeconds,
                     playlistMinutes: Math.max(1, Math.round(everySeconds / 60)),
-                  }));
+                  });
                   const first = playlist[0];
                   if (first) void applySaved(first);
                   toasts.push(
@@ -771,6 +934,14 @@ function App() {
                     t(settings.language, "app.slideshowStarted"),
                     t(settings.language, "app.slideshowHint", { count: playlist.length, secs: everySeconds }),
                   );
+                }}
+                onAddToPlaylist={(entry) => {
+                  const cur = useSettingsStore.getState().settings;
+                  if (cur.playlist.some((row) => row.path === entry.path)) return;
+                  useSettingsStore.getState().patchSettings({
+                    playlist: [...cur.playlist, { path: entry.path, kind: entry.kind, title: entry.name }],
+                  });
+                  toasts.push("success", t(settings.language, "app.addedPlaylist"), entry.name);
                 }}
                 applyPending={wallpaper.pending}
                 searchInputRef={searchInputRef}
@@ -780,32 +951,29 @@ function App() {
           ) : null}
 
           {detailOpen && inspection ? (
-            <div className="fixed inset-0 z-40">
+            <div className="fixed inset-x-0 bottom-0 z-40" style={{ top: 44 }}>
               <div aria-hidden="true" className="absolute inset-0 bg-black/40" onClick={() => { setDetailOpen(false); (lastCardRef.current as HTMLElement | null)?.focus?.(); }} />
               <div style={{ width: "min(var(--detail-w), 92vw)" }} className="absolute inset-y-0 right-0">
                 <InspectorPanel
                   inspection={inspection}
                   scope={scope}
+                  monitors={daemon.monitors}
                   isActiveOnScope={isInspectedActiveOnScope}
                   settings={settings}
-                  onUpdateSettings={updateSettings}
+                  onUpdateSettings={handleUpdateSettings}
                   onApply={() => void onApplyInspected()}
                   applyPending={wallpaper.pending}
                   isFavorite={isInspectedFav}
                   inPlaylist={isInspectedInPlaylist}
                   onClose={() => { setDetailOpen(false); (lastCardRef.current as HTMLElement | null)?.focus?.(); }}
-                  onToggleFavorite={(item) =>
-                    setSettings((current) => ({
-                      ...current,
-                      favorites: toggleSaved(current.favorites, item),
-                    }))
-                  }
+                  onToggleFavorite={(item) => {
+                    const cur = useSettingsStore.getState().settings;
+                    useSettingsStore.getState().patchSettings({ favorites: toggleSaved(cur.favorites, item) });
+                  }}
                   onAddToPlaylist={(item) => {
                     if (settings.playlist.some((row) => row.path === item.path)) return;
-                    setSettings((current) => ({
-                      ...current,
-                      playlist: [...current.playlist, item],
-                    }));
+                    const cur = useSettingsStore.getState().settings;
+                    useSettingsStore.getState().patchSettings({ playlist: [...cur.playlist, item] });
                     toasts.push("success", t(settingsRef.current.language, "app.addedPlaylist"), item.title);
                   }}
                 />
@@ -827,6 +995,7 @@ function App() {
               ramHistory={daemon.ramHistory}
               daemonRunning={daemon.running}
               pending={wallpaper.pending}
+              thumbnails={displayThumbs}
             />
           ) : null}
 
@@ -836,10 +1005,11 @@ function App() {
               current={inspectedSaved}
               activePath={activePath}
               countdownSeconds={countdownSeconds}
-              onChange={setSettings}
+              onChange={(next) => useSettingsStore.getState().setSettings(next)}
               onPlay={(item) => void applySaved(item)}
               onNext={playNext}
               pending={wallpaper.pending}
+              onGoToLibrary={() => setPage("library")}
             />
           ) : null}
 
@@ -860,7 +1030,7 @@ function App() {
           {page === "settings" ? (
             <SettingsPanel
               settings={settings}
-              onChange={setSettings}
+              onChange={(next) => useSettingsStore.getState().setSettings(next)}
               onNotify={(tone, title, detail) => toasts.push(tone, title, detail)}
               daemonRunning={daemon.running}
               daemonBusy={daemon.reconnecting}
@@ -881,6 +1051,8 @@ function App() {
           onClear={() => void handleClearTarget(scope)}
           onNext={playNext}
           onToggleMute={handleToggleMute}
+          onVolumeChange={handleVolumeChange}
+          monitors={daemon.monitors}
           onResetAllScope={() => setScope({ kind: "all" })}
           playlistCount={settings.playlist.length}
           playlistActive={settings.playlistEnabled && settings.playlist.length > 0}
@@ -888,6 +1060,7 @@ function App() {
         />
       </div>
 
+      </div>
       <DropOverlay language={settings.language} onDropPaths={(paths) => void handleDropPaths(paths)} />
       <ToastStack language={settings.language} toasts={toasts.toasts} onDismiss={toasts.dismiss} />
       <ShortcutsModal language={settings.language} open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

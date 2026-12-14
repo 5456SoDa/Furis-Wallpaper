@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
-use sysinfo::{CpuRefreshKind, MemoryRefreshKind, Networks, RefreshKind, System};
+use sysinfo::{CpuRefreshKind, MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 use crate::game_mode::{probe_covered, probe_fullscreen, PixelRect};
 use crate::power::{self, net_unit, PowerSource, PowerState};
@@ -41,6 +41,10 @@ pub struct TelemetrySnapshot {
     pub on_battery: bool,
     /// AC or battery.
     pub power: PowerSource,
+    /// CPU of this process only, `0.0..` (1.0 = one full core).
+    pub engine_cpu: f32,
+    /// Resident bytes of this process only.
+    pub engine_ram_used: u64,
 }
 
 impl Default for TelemetrySnapshot {
@@ -57,6 +61,8 @@ impl Default for TelemetrySnapshot {
             charging: false,
             on_battery: false,
             power: PowerSource::Ac,
+            engine_cpu: 0.0,
+            engine_ram_used: 0,
         }
     }
 }
@@ -209,10 +215,12 @@ fn sample_loop(
     let mut system = System::new_with_specifics(
         RefreshKind::new()
             .with_cpu(CpuRefreshKind::new().with_cpu_usage())
-            .with_memory(MemoryRefreshKind::new().with_ram()),
+            .with_memory(MemoryRefreshKind::new().with_ram())
+            .with_processes(ProcessRefreshKind::new().with_cpu().with_memory()),
     );
     system.refresh_cpu_usage();
     system.refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::new().with_cpu().with_memory());
     let mut networks = Networks::new_with_refreshed_list();
     let mut last = Instant::now();
     loop {
@@ -225,8 +233,12 @@ fn sample_loop(
         last = now;
         system.refresh_cpu_usage();
         system.refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::new().with_cpu().with_memory());
         networks.refresh();
-        let snap = collect(&system, &networks, seconds, read_power());
+        let mut snap = collect(&system, &networks, seconds, read_power());
+        let (engine_cpu, engine_ram_used) = collect_engine(&system);
+        snap.engine_cpu = engine_cpu;
+        snap.engine_ram_used = engine_ram_used;
         fullscreen.store(probe_fullscreen(), Ordering::Relaxed);
         let rects = outputs.load();
         covered.store(Arc::new(probe_covered(rects.as_ref())));
@@ -275,6 +287,19 @@ fn collect(
         charging: power.charging,
         on_battery: power.on_battery,
         power: power.source,
+        engine_cpu: 0.0,
+        engine_ram_used: 0,
+    }
+}
+
+fn collect_engine(system: &System) -> (f32, u64) {
+    let pid = sysinfo::Pid::from(std::process::id() as usize);
+    match system.process(pid) {
+        Some(proc) => (
+            unit_interval(proc.cpu_usage() / 100.0),
+            proc.memory(),
+        ),
+        None => (0.0, 0),
     }
 }
 

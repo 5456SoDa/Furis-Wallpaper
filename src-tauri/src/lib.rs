@@ -1,10 +1,14 @@
-//! Lumora manager. This process is the tray UI and the IPC client.
-//! Wayland and the GPU stay in `lumora-daemon`.
+//! Furis manager (Tauri v2 + React). This process is the tray UI and the
+//! IPC client. Wayland and the GPU stay in the separate daemon process,
+//! reached over the existing named-pipe client.
 
 mod client;
 mod commands;
+mod glass;
 mod gnome;
 mod import_url;
+mod persist;
+mod store;
 mod supervisor;
 
 use std::sync::Arc;
@@ -23,10 +27,19 @@ pub fn run() {
     let quitting = Arc::new(AtomicBool::new(false));
     let quitting_for_run = Arc::clone(&quitting);
 
+    let conn = match store::open_store(&store::db_path()) {
+        Ok(conn) => conn,
+        Err(err) => {
+            eprintln!("furis: database: {err}");
+            std::process::exit(1);
+        }
+    };
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(client.clone())
+        .manage(persist::StoreState(std::sync::Mutex::new(conn)))
         .invoke_handler(tauri::generate_handler![
             commands::get_system_monitors,
             commands::get_wallpaper_status,
@@ -52,6 +65,11 @@ pub fn run() {
             import_url::import_media_url,
             commands::check_latest_release,
             commands::allow_media_path,
+            persist::load_manager_state,
+            persist::save_settings_cmd,
+            persist::save_collections_cmd,
+            persist::import_legacy_settings,
+            glass::set_window_glass,
         ])
         .setup(move |app| {
             // Static asset scope covers Pictures/Video; also allow the
@@ -68,7 +86,7 @@ pub fn run() {
     let app = match app {
         Ok(app) => app,
         Err(err) => {
-            eprintln!("lumora: {err}");
+            eprintln!("furis: {err}");
             std::process::exit(1);
         }
     };
@@ -100,7 +118,7 @@ fn install_tray(
     client: DaemonClient,
     quitting: Arc<AtomicBool>,
 ) -> tauri::Result<()> {
-    let status = MenuItem::with_id(app, "status", "Lumora: Starting", false, None::<&str>)?;
+    let status = MenuItem::with_id(app, "status", "Furis: Starting", false, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause-all", "Pause All", true, None::<&str>)?;
     let resume = MenuItem::with_id(app, "resume-all", "Resume All", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "next-wallpaper", "Next Wallpaper", true, None::<&str>)?;
@@ -119,7 +137,7 @@ fn install_tray(
     let menu_quitting = Arc::clone(&quitting);
     let mut builder = TrayIconBuilder::with_id("iris")
         .menu(&menu)
-        .tooltip("Lumora")
+        .tooltip("Furis")
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "pause-all" => {
                 let client = menu_client.clone();
@@ -194,7 +212,7 @@ fn install_tray(
                 Ok(monitors) => running_label(monitors.len()),
                 Err(err) => {
                     tracing::debug!("tray status: {err}");
-                    "Lumora: Daemon offline".to_owned()
+                    "Furis: Daemon offline".to_owned()
                 }
             };
             if status_loop.set_text(text).is_err() {
@@ -216,9 +234,9 @@ fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 
 fn running_label(count: usize) -> String {
     if count == 1 {
-        "Lumora: Running (1 screen)".to_owned()
+        "Furis: Running (1 screen)".to_owned()
     } else {
-        format!("Lumora: Running ({count} screens)")
+        format!("Furis: Running ({count} screens)")
     }
 }
 

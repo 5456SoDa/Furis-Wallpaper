@@ -105,7 +105,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className="inline-flex flex-wrap items-center gap-0.5 rounded-[var(--radius-md)] border border-border bg-muted/70 p-0.5"
+      className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-[var(--radius-md)] border border-border bg-muted/70 p-0.5"
     >
       {options.map((opt) => {
         const active = opt.value === value;

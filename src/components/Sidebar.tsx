@@ -1,5 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppWindow, Images, ListMusic, Settings2 } from "lucide-react";
+import { GLASS_PRESETS, type ManagerSettings } from "../settings";
+import { formatBytes } from "../types";
+import type { TelemetryReport } from "../types";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import type { ThemeMode } from "../settings";
 import type { PageId } from "../types";
@@ -10,6 +13,7 @@ import {
   IconClose,
   IconKeyboard,
   IconMoon,
+  IconPalette,
   IconRefresh,
   IconSun,
 } from "./ui/Icons";
@@ -31,6 +35,11 @@ interface SidebarProps {
   language: Language;
   onCycleTheme: () => void;
   onOpenShortcuts: () => void;
+  telemetry?: TelemetryReport | null;
+  onRestart?: () => void;
+  settings?: Pick<ManagerSettings, "glassPreset" | "glassOpacity" | "acrylic">;
+  onGlassChange?: (preset: number, opacity: number) => void;
+  onViewEngineDetails?: () => void;
 }
 
 interface NavGroup {
@@ -68,7 +77,14 @@ export function Sidebar({
   language,
   onCycleTheme,
   onOpenShortcuts,
+  telemetry,
+  onRestart,
+  settings,
+  onGlassChange,
+  onViewEngineDetails,
 }: SidebarProps) {
+  const [engineOpen, setEngineOpen] = useState(false);
+  const [glassOpen, setGlassOpen] = useState(false);
   const drawerRef = useRef<HTMLElement | null>(null);
   useFocusTrap(drawerRef, mobileOpen);
 
@@ -131,7 +147,7 @@ export function Sidebar({
               {!compact ? (
                 <div className="min-w-0 leading-tight">
                   <span className="block text-sm font-semibold tracking-tight text-foreground">
-                    Lumora
+                    Furis
                   </span>
                   <span className="block text-xs text-muted-foreground">
                     {t(language, "nav.studio")}
@@ -284,35 +300,78 @@ export function Sidebar({
             </div>
           ) : (
             <>
-              <div className="glass-panel rounded-[var(--radius-md)] border px-3 py-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 text-xs font-medium text-foreground">
-                    <span
-                      aria-hidden="true"
-                      className={`size-2 rounded-full ${
-                        daemonRunning ? "bg-success" : "bg-destructive"
-                      }`}
-                    />
-                    {daemonRunning ? t(language, "nav.engineReady") : t(language, "nav.engineOffline")}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => { setEngineOpen((v) => !v); setGlassOpen(false); }}
+                  aria-expanded={engineOpen}
+                  aria-label={t(language, "nav.engineUsage")}
+                  className="glass-panel w-full rounded-[var(--radius-md)] border px-3 py-2.5 text-left transition-colors hover:bg-surface-2"
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 text-xs font-medium text-foreground">
+                      <span aria-hidden="true" className={`size-2 rounded-full ${daemonRunning ? "bg-success" : "bg-destructive"}`} />
+                      {daemonRunning ? t(language, "nav.engineReady") : t(language, "nav.engineOffline")}
+                    </span>
+                    <span className="tabular-nums text-xs text-muted-foreground">
+                      {telemetry?.engine_cpu != null ? `CPU ${Math.round(telemetry.engine_cpu * 100)}%` : ""}
+                    </span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={onReconnect}
-                    disabled={reconnecting}
-                    aria-label={t(language, "nav.reconnectAria")}
-                    title={t(language, "nav.ensureDaemon")}
-                    className="inline-flex size-6 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-45"
-                  >
-                    <IconRefresh size={13} className={reconnecting ? "animate-spin" : ""} />
-                  </button>
-                </div>
-                <p className="mt-1 tabular-nums text-xs text-muted-foreground">
-                  {daemonRunning
-                    ? displayCount === 1
-                      ? t(language, "nav.activeDisplay")
-                      : `${displayCount} ${t(language, "nav.activeDisplays")}`
-                    : t(language, "nav.startDaemon")}
-                </p>
+                  <span className="mt-1 block tabular-nums text-xs text-muted-foreground">
+                    {daemonRunning
+                      ? displayCount === 1
+                        ? t(language, "nav.activeDisplay")
+                        : `${displayCount} ${t(language, "nav.activeDisplays")}`
+                      : t(language, "nav.startDaemon")}
+                  </span>
+                </button>
+                {engineOpen ? (
+                  <div className="glass-overlay absolute right-0 bottom-full z-30 mb-2 w-56 rounded-[var(--radius-md)] border p-3 shadow-[var(--shadow-overlay)]">
+                    <p className="text-xs font-semibold text-foreground">{t(language, "nav.engineUsage")}</p>
+                    <div className="mt-2 space-y-1.5 text-xs text-muted-foreground">
+                      <p className="flex justify-between"><span>{t(language, "nav.cpu")}</span><span className="tabular-nums text-foreground">{telemetry?.engine_cpu != null ? `${Math.round(telemetry.engine_cpu * 100)}%` : "–"}</span></p>
+                      <p className="flex justify-between"><span>{t(language, "nav.ram")}</span><span className="tabular-nums text-foreground">{telemetry?.engine_ram_used ? formatBytes(telemetry.engine_ram_used) : "–"}</span></p>
+                    </div>
+                    <div className="mt-3 flex items-center gap-1.5">
+                      <button type="button" disabled={reconnecting} onClick={() => { onReconnect(); }} aria-label={t(language, "nav.reconnectAria")} title={t(language, "nav.ensureDaemon")} className="inline-flex size-7 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-45">
+                        <IconRefresh size={13} className={reconnecting ? "animate-spin" : ""} />
+                      </button>
+                      {onRestart ? (
+                        <button type="button" onClick={() => { onRestart(); setEngineOpen(false); }} className="flex-1 rounded-[var(--radius-sm)] border border-border bg-surface-1 px-2 py-1.5 text-xs font-medium text-foreground hover:bg-surface-2">{t(language, "nav.restart")}</button>
+                      ) : null}
+                      {onViewEngineDetails ? (
+                        <button type="button" onClick={() => { onViewEngineDetails(); setEngineOpen(false); }} className="flex-1 rounded-[var(--radius-sm)] bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary-hover">{t(language, "nav.viewDetails")}</button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => { setGlassOpen((v) => !v); setEngineOpen(false); }}
+                  aria-expanded={glassOpen}
+                  aria-label={t(language, "nav.glass")}
+                  className="flex w-full items-center gap-2 rounded-[var(--radius-md)] px-2.5 py-2 text-xs font-medium text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                >
+                  <IconPalette size={16} />
+                  <span className="truncate">{t(language, "nav.glass")}</span>
+                  <span aria-hidden="true" className="ml-auto size-2.5 shrink-0 rounded-full border border-white/40" style={{ background: GLASS_PRESETS[settings?.glassPreset ?? 4]?.accent ?? "#E2E8F0" }} />
+                </button>
+                {glassOpen && settings && onGlassChange ? (
+                  <div className="glass-overlay absolute right-0 bottom-full z-30 mb-2 w-56 rounded-[var(--radius-md)] border p-3 shadow-[var(--shadow-overlay)]">
+                    <p className="text-xs font-semibold text-foreground">{t(language, "nav.glass")}</p>
+                    <div className="mt-2 grid grid-cols-5 gap-1.5">
+                      {GLASS_PRESETS.map((preset, idx) => (
+                        <button key={preset.name} type="button" onClick={() => onGlassChange(idx, preset.alpha)} aria-pressed={settings.glassPreset === idx} title={preset.name} aria-label={preset.name} className={`size-8 rounded-full border-2 transition-transform hover:scale-105 ${settings.glassPreset === idx ? "border-white ring-2 ring-primary" : "border-white/30"}`} style={{ background: preset.accent }} />
+                      ))}
+                    </div>
+                    <label className="mt-3 block text-xs font-medium text-muted-foreground">{t(language, "nav.glassOpacity")}</label>
+                    <input type="range" aria-label={t(language, "nav.glassOpacity")} min={0.15} max={0.85} step={0.01} value={settings.glassOpacity} onChange={(e) => onGlassChange(settings.glassPreset, Number(e.currentTarget.value))} className="mt-1 w-full accent-primary" />
+                    <p className="mt-0.5 text-right tabular-nums text-xs text-muted-foreground">{Math.round(settings.glassOpacity * 100)}%</p>
+                  </div>
+                ) : null}
               </div>
 
               <div className="flex items-center gap-1">

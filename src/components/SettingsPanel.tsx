@@ -13,6 +13,7 @@ import {
 } from "../api";
 import {
   ACCENT_PRESETS,
+  GLASS_PRESETS,
   defaultSettings,
   isHexColour,
   type ManagerSettings,
@@ -195,8 +196,8 @@ export function SettingsPanel({
     { id: "settings-about", key: "settings.daemon" },
   ];
   return (
-    <div className="mx-auto flex max-w-[1020px] items-start gap-6 pb-6">
-      <nav aria-label={t(settings.language, "page.settings.title")} className="sticky top-4 hidden w-[180px] shrink-0 flex-col gap-0.5 md:flex">
+    <div className="mx-auto flex w-full min-w-0 max-w-[960px] items-start gap-4 pb-6 lg:gap-5 pr-2">
+      <nav aria-label={t(settings.language, "page.settings.title")} className="sticky top-4 hidden w-[168px] shrink-0 flex-col gap-0.5 lg:flex">
         {navItems.map((item) => (
           <button key={item.id} type="button" onClick={() => document.getElementById(item.id)?.scrollIntoView({ behavior: "auto", block: "start" })} className="rounded-[6px] px-3 py-2 text-left text-sm font-medium text-muted-foreground hover:bg-surface-2 hover:text-foreground">
             {t(settings.language, item.key)}
@@ -204,9 +205,9 @@ export function SettingsPanel({
         ))}
         <p aria-live="polite" className={`mt-2 px-3 text-xs text-muted-foreground transition-opacity duration-[var(--dur-slow)] ${showSaved ? "opacity-100" : "opacity-0"}`}>{t(settings.language, "settings.saved")}</p>
       </nav>
-      <div className="min-w-0 flex-1 space-y-6" style={{ maxWidth: 820 }}>
+      <div className="min-w-0 flex-1 space-y-6">
       {/* Appearance & Workspace */}
-      <section id="settings-appearance" className="glass-panel scroll-mt-4 rounded-[8px] p-6">
+      <section id="settings-appearance" className="glass-panel w-full min-w-0 max-w-full scroll-mt-4 rounded-[8px] p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.appearance")}</h2>
@@ -224,7 +225,7 @@ export function SettingsPanel({
 
         <div className="mt-5 border-t border-border pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-medium text-muted-foreground">{t(settings.language, "settings.language")}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {t(settings.language, "settings.languageHint")}
@@ -241,13 +242,13 @@ export function SettingsPanel({
 
         <div className="mt-5 border-t border-border pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-medium text-muted-foreground">{t(settings.language, "settings.accent")}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {t(settings.language, "settings.accentHint")}
               </p>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex max-w-[300px] flex-wrap items-center gap-1.5">
               {ACCENT_PRESETS.map((preset) => {
                 const active = settings.accentColor === preset.value;
                 return (
@@ -258,7 +259,7 @@ export function SettingsPanel({
                     aria-label={`${preset.label} accent`}
                     aria-pressed={active}
                     onClick={() => patch({ accentColor: preset.value })}
-                    className={`size-6 rounded-full border-2 transition-transform hover:scale-110 ${
+                    className={`size-6 shrink-0 rounded-full border-2 transition-transform hover:scale-110 ${
                       active ? "border-foreground" : "border-transparent"
                     }`}
                     style={{
@@ -285,20 +286,70 @@ export function SettingsPanel({
           </div>
         </div>
 
+
+          <div className="mt-5 w-full min-w-0 max-w-full border-t border-border pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-muted-foreground">{t(settings.language, "settings.glass")}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{t(settings.language, "settings.glassHint")}</p>
+              </div>
+            <Switch
+              label={t(settings.language, "settings.glassOn")}
+              checked={settings.acrylic}
+              onChange={(acrylic) => patch({ acrylic })}
+            />
+          </div>
+                    <div className="mt-3 grid w-full min-w-0 max-w-full grid-cols-[repeat(auto-fit,minmax(min(140px,100%),1fr))] gap-1.5" role="group" aria-label={t(settings.language, "settings.glass")}>
+            {GLASS_PRESETS.map((preset, idx) => {
+              const active = settings.glassPreset === idx;
+              return (
+                <button
+                  key={preset.name}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => patch({ glassPreset: idx, glassOpacity: preset.alpha })}
+                  className={`inline-flex h-8 min-w-0 items-center gap-2 rounded-[8px] border px-2.5 text-xs font-medium ${
+                    active ? "border-primary bg-primary-tint text-primary-ink" : "border-border bg-surface-1 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border border-white/20" style={{ background: preset.tintBase }} />
+                  <span className="min-w-0 truncate">{preset.name}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-3 flex items-center gap-3">
+            <span className="text-xs font-medium text-muted-foreground">{t(settings.language, "settings.glassOpacity")}</span>
+            <input
+              aria-label={t(settings.language, "settings.glassOpacity")}
+              type="range"
+              min={0.15}
+              max={0.85}
+              step={0.01}
+              value={settings.glassOpacity}
+              disabled={!settings.acrylic}
+              onChange={(event) => patch({ glassOpacity: Number(event.currentTarget.value) })}
+              className="w-44 accent-primary disabled:opacity-40"
+            />
+            <span className="tabular-nums font-mono text-xs text-foreground">{Math.round(settings.glassOpacity * 100)}%</span>
+          </div>
+        </div>
+
         <div className="mt-5 border-t border-border pt-4">
           <label htmlFor="settings-library-path" className="block text-xs font-medium text-muted-foreground">
             {t(settings.language, "settings.libraryDir")}
           </label>
-          <div className="mt-1.5 flex flex-wrap gap-2">
+          <div className="mt-1.5 flex w-full min-w-0 max-w-full flex-wrap gap-2">
             <input
               id="settings-library-path"
               value={pathDraft}
               placeholder={t(settings.language, "settings.libraryPlaceholder")}
               onChange={(event) => setPathDraft(event.currentTarget.value)}
               spellCheck={false}
-              className="h-9 min-w-[240px] flex-1 rounded-[var(--radius-sm)] border border-border bg-input px-3 font-mono text-xs text-foreground"
+              className="h-9 w-full min-w-0 flex-[1_1_100%] rounded-[var(--radius-sm)] border border-border bg-input px-3 font-mono text-xs text-foreground"
             />
             <Button
+              className="min-w-0 shrink"
               variant="primary"
               size="md"
               onClick={async () => {
@@ -322,6 +373,7 @@ export function SettingsPanel({
               <span>{t(settings.language, "settings.browse")}</span>
             </Button>
             <Button
+              className="min-w-0 shrink"
               variant="secondary"
               size="md"
               onClick={() => {
@@ -332,6 +384,7 @@ export function SettingsPanel({
               {t(settings.language, "settings.savePath")}
             </Button>
             <Button
+              className="min-w-0 shrink"
               variant="outline"
               size="md"
               onClick={async () => {
@@ -352,7 +405,7 @@ export function SettingsPanel({
       </section>
 
       {/* Playback & Audio Defaults */}
-      <section id="settings-playback" className="glass-panel scroll-mt-4 space-y-5 rounded-[8px] p-6">
+      <section id="settings-playback" className="glass-panel w-full min-w-0 max-w-full scroll-mt-4 space-y-5 rounded-[8px] p-6">
         <div>
           <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.playbackTitle")}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -470,7 +523,7 @@ export function SettingsPanel({
       </section>
 
       {/* Performance & Power Guardrails */}
-      <section id="settings-playback" className="glass-panel scroll-mt-4 space-y-5 rounded-[8px] p-6">
+      <section id="settings-playback" className="glass-panel w-full min-w-0 max-w-full scroll-mt-4 space-y-5 rounded-[8px] p-6">
         <div>
           <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.performanceTitle")}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -604,7 +657,7 @@ export function SettingsPanel({
       {/* GNOME Shell Wayland Extension Integration. Linux + GNOME only: the
           section is hidden everywhere else, including Windows. */}
       {extStatus?.gnome ? (
-      <section id="settings-desktop" className="glass-panel scroll-mt-4 space-y-4 rounded-[8px] p-6">
+      <section id="settings-desktop" className="glass-panel w-full min-w-0 max-w-full scroll-mt-4 space-y-4 rounded-[8px] p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-foreground">
@@ -704,7 +757,7 @@ export function SettingsPanel({
       ) : null}
 
       {autostart !== null ? (
-        <section id="settings-desktop" className="glass-panel scroll-mt-4 space-y-4 rounded-[8px] p-6">
+        <section id="settings-desktop" className="glass-panel w-full min-w-0 max-w-full scroll-mt-4 space-y-4 rounded-[8px] p-6">
           <div>
             <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.autostart")}</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -726,7 +779,7 @@ export function SettingsPanel({
       ) : null}
 
       {/* Engine Daemon Lifecycle & Local Reset */}
-      <section id="settings-about" className="glass-panel scroll-mt-4 flex flex-wrap items-center justify-between gap-4 rounded-[8px] p-6">
+      <section id="settings-about" className="glass-panel w-full min-w-0 max-w-full scroll-mt-4 flex flex-wrap items-center justify-between gap-4 rounded-[8px] p-6">
         <div>
           <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.daemon")}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -776,7 +829,7 @@ export function SettingsPanel({
         </div>
       </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] bg-surface-1 px-6 py-4">
+      <div className="flex w-full min-w-0 max-w-full flex-wrap items-center justify-between gap-3 rounded-[8px] bg-surface-1 px-6 py-4">
         <div>
           <p className="text-sm font-medium text-foreground">{t(settings.language, "settings.reset")}</p>
           <p className="text-xs text-muted-foreground">

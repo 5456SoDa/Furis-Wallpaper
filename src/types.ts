@@ -87,6 +87,8 @@ export interface TelemetryReport {
   on_battery: boolean;
   charging: boolean;
   fullscreen: boolean;
+  engine_cpu?: number;
+  engine_ram_used?: number;
 }
 
 export interface Inspection {
@@ -101,6 +103,8 @@ export interface LibraryEntry {
   path: string;
   name: string;
   kind: string;
+  /** `0:32 · 90 MB` style meta line from Rust (empty for folders). */
+  meta: string;
 }
 
 export interface LibraryListing {
@@ -123,17 +127,31 @@ export interface ExtensionStatus {
 
 export type PageId = "library" | "displays" | "playlist" | "import" | "settings";
 
-export function targetLabel(target: MonitorTarget, lang: Language = "en"): string {
+export function targetLabel(target: MonitorTarget, lang: Language = "en", monitors?: MonitorInfo[]): string {
   switch (target.kind) {
     case "all":
       return translate(lang, "target.all");
     case "primary":
       return translate(lang, "target.primary");
     case "index":
-      return translate(lang, "target.display", { index: target.index });
-    case "connector":
-      return target.name;
+      return translate(lang, "target.display", { index: target.index + 1 });
+    case "connector": {
+      const found = monitors?.find((m) => m.connector === target.name);
+      if (found) return monitorLabel(found, lang);
+      return translate(lang, "target.display", { index: displayNumberFromConnector(target.name) });
+    }
   }
+}
+
+export function displayNumberFromConnector(connector: string): number {
+  const digits = connector.match(/(\d+)\s*$/)?.[1];
+  const n = digits ? Number.parseInt(digits, 10) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+export function monitorLabel(monitor: { index: number; connector: string; name: string }, lang: Language = "en"): string {
+  const n = monitor.index >= 0 ? monitor.index + 1 : displayNumberFromConnector(monitor.connector);
+  return translate(lang, "target.display", { index: n });
 }
 
 export function targetKey(target: MonitorTarget): string {
@@ -211,10 +229,26 @@ export function wallpaperForTarget(
   return wallpapers.find((row) => targetsEqual(row.target, target));
 }
 
+export function cleanWallpaperName(raw: string): string {
+  const base = raw.split(/[\\/]/).filter(Boolean).pop() ?? raw;
+  const stem = base.replace(/\.[^.]+$/, "");
+  const words = stem.split(/[-_]+/).filter(Boolean);
+  const siteWords = ["com", "net", "org", "io", "gg", "xyz", "me"];
+  const dropSite =
+    words.length >= 3 &&
+    siteWords.includes(words[words.length - 1]!.toLowerCase()) &&
+    words[words.length - 2]!.length >= 2 &&
+    words[words.length - 2]!.length <= 12;
+  const keep = dropSite ? words.slice(0, -2) : words;
+  if (keep.length === 0) return "Wallpaper";
+  return keep
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
 export function wallpaperDisplayTitle(id: string): string {
   const clean = id.startsWith("local:") ? id.slice(6) : id;
-  const parts = clean.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? clean;
+  return cleanWallpaperName(clean);
 }
 
 export function formatBytes(bytes: number): string {

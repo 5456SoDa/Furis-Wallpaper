@@ -2,7 +2,9 @@ import type { ManagerSettings } from "../settings";
 import { daemonLogDir } from "../api";
 import { openPath } from "@tauri-apps/plugin-opener";
 import type { MonitorTarget, WallpaperStatus } from "../types";
-import { targetLabel, wallpaperDisplayTitle } from "../types";
+import { cleanWallpaperName, targetLabel, wallpaperDisplayTitle } from "../types";
+import { useEffect, useState } from "react";
+import { libraryThumbnails } from "../api";
 import {
   IconPause,
   IconPlay,
@@ -23,6 +25,8 @@ interface NowPlayingBarProps {
   onClear: () => void;
   onNext: () => void;
   onToggleMute: () => void;
+  onVolumeChange?: (volume: number) => void;
+  monitors?: import("../types").MonitorInfo[];
   onResetAllScope: () => void;
   playlistCount: number;
   playlistActive: boolean;
@@ -35,6 +39,26 @@ function formatClock(seconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+function MiniEqualizer({ playing }: { playing: boolean }) {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReduced(mq.matches);
+    const onChange = () => setReduced(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  if (!playing || reduced) return null;
+  return (
+    <span aria-hidden="true" className="mini-eq flex h-3.5 shrink-0 items-end gap-[2px]">
+      <span className="mini-eq-bar w-[3px] rounded-full bg-primary" />
+      <span className="mini-eq-bar w-[3px] rounded-full bg-primary" />
+      <span className="mini-eq-bar w-[3px] rounded-full bg-primary" />
+      <span className="mini-eq-bar w-[3px] rounded-full bg-primary" />
+    </span>
+  );
+}
+
 export function NowPlayingBar({
   scope,
   status,
@@ -45,6 +69,8 @@ export function NowPlayingBar({
   onClear,
   onNext,
   onToggleMute,
+  onVolumeChange,
+  monitors,
   onResetAllScope,
   playlistCount,
   playlistActive,
@@ -54,6 +80,18 @@ export function NowPlayingBar({
   const isFailed = status?.state === "failed";
   const isPlaying = status?.state === "playing";
   const activeTitle = status ? wallpaperDisplayTitle(status.id) : t(settings.language, "now.noWallpaper");
+  const activePath = status ? (status.id.startsWith("local:") ? status.id.slice(6) : status.id) : null;
+  const displayTitle = activePath ? cleanWallpaperName(activePath) : activeTitle;
+  const [nowThumb, setNowThumb] = useState<string | null>(null);
+  useEffect(() => {
+    setNowThumb(null);
+    if (!activePath) return;
+    let cancelled = false;
+    void libraryThumbnails([activePath])
+      .then((rows) => { if (!cancelled && rows[0]?.preview_data_url) setNowThumb(rows[0].preview_data_url); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activePath]);
 
   const onOpenLogs = async () => {
     try {
@@ -77,11 +115,17 @@ export function NowPlayingBar({
           ) : (
             <Badge tone="neutral">{t(settings.language, "now.idle")}</Badge>
           )}
+          <MiniEqualizer playing={isPlaying} />
           <div className="flex min-w-0 items-center gap-2">
+            {nowThumb ? (
+              <img src={nowThumb} alt="" width={40} height={22} className="h-[22px] w-10 shrink-0 rounded-[4px] object-cover" />
+            ) : (
+              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
+            )}
             <p className="truncate text-sm font-medium text-foreground" title={status?.id}>
-              {activeTitle}
+              {displayTitle}
             </p>
-            <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{t(settings.language, "now.on")} {targetLabel(scope, settings.language)} </span>
+            <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{t(settings.language, "now.on")} {targetLabel(scope, settings.language, monitors)} </span>
             {scope.kind !== "all" ? (
               <button
                 type="button"
@@ -105,7 +149,7 @@ export function NowPlayingBar({
               <p className="hidden min-w-0 truncate text-xs text-muted-foreground md:block" title={status.message}>{status.message}</p>
             ) : (
               <p className="hidden truncate tabular-nums text-xs text-muted-foreground sm:block">
-                {t(settings.language, "now.scale")} {settings.scale} · {t(settings.language, "now.rate")} {settings.rate}× ·{" "}{settings.muted ? t(settings.language, "now.muted") : `t(settings.language, "now.vol") ${Math.round(settings.volume * 100)}%`}
+                {t(settings.language, "now.scale")} {settings.scale} · {t(settings.language, "now.rate")} {settings.rate.toFixed(1)}x ·{" "}                {settings.muted ? t(settings.language, "now.muted") : t(settings.language, "now.volumePct", { pct: Math.round(settings.volume * 100) })}
                 {playlistActive && countdownSeconds !== null
                   ? ` · ${t(settings.language, "now.nextIn")} ${formatClock(countdownSeconds)}`
                   : ""}
@@ -116,6 +160,21 @@ export function NowPlayingBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        <div className="hidden items-center gap-1.5 sm:flex" title={t(settings.language, "now.volumePct", { pct: Math.round(settings.volume * 100) })}>
+          <IconVolume size={15} muted={settings.muted} />
+          <input
+            type="range"
+            aria-label={t(settings.language, "now.volumePct", { pct: Math.round(settings.volume * 100) })}
+            min={0}
+            max={100}
+            step={1}
+            value={Math.round(settings.volume * 100)}
+            disabled={settings.muted}
+            onChange={(event) => onVolumeChange?.(Number(event.currentTarget.value) / 100)}
+            className="w-20 accent-primary disabled:opacity-40"
+          />
+          <span className="w-9 tabular-nums text-xs text-muted-foreground">{Math.round(settings.volume * 100)}%</span>
+        </div>
         <Button
           variant="ghost"
           size="sm"

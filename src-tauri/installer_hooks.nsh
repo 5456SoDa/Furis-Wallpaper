@@ -3,6 +3,7 @@
 ; - the HKCU Run value that starts lumora-daemon at sign-in
 ; - %LOCALAPPDATA%\iris\state (active wallpaper and autostart marker)
 ; - %LOCALAPPDATA%\iris\video-wallpaper (staged video/GIF cache)
+; furis.db (settings/library) is NEVER deleted by uninstall.
 ; User wallpaper files are never touched.
 ;
 ; When an upgrade runs this uninstaller in update mode (/UPDATE), $UpdateMode

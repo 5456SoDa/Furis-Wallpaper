@@ -3,7 +3,7 @@ import { allowMediaPath } from "../api";
 import { useEffect, useState } from "react";
 import type { ManagerSettings, SavedWallpaper } from "../settings";
 import { t, type TranslationKey } from "../i18n";
-import type { Inspection, MonitorTarget, ScaleMode } from "../types";
+import type { Inspection, MonitorInfo, MonitorTarget, ScaleMode } from "../types";
 import { isPlayableKind, kindLabel, targetLabel } from "../types";
 import {
   IconCheck,
@@ -23,6 +23,7 @@ import { Badge, Button, SegmentedControl, Switch } from "./ui/Primitives";
 interface InspectorPanelProps {
   inspection: Inspection | null;
   scope: MonitorTarget;
+  monitors?: MonitorInfo[];
   isActiveOnScope: boolean;
   settings: ManagerSettings;
   onUpdateSettings: (patch: Partial<ManagerSettings>) => void;
@@ -45,6 +46,7 @@ const scaleOptions: { value: ScaleMode; labelKey: TranslationKey }[] = [
 export function InspectorPanel({
   inspection,
   scope,
+  monitors,
   isActiveOnScope,
   settings,
   onUpdateSettings,
@@ -97,10 +99,10 @@ export function InspectorPanel({
   return (
     <aside
       aria-label={t(settings.language, "insp.aria2")}
-      className="drawer-in glass-panel flex h-full flex-col overflow-y-auto rounded-l-[12px] shadow-[var(--shadow-overlay)]"
+      className="drawer-in glass-panel flex h-full flex-col overflow-hidden rounded-l-[12px] shadow-[var(--shadow-overlay)]"
     >
-      <div className="flex items-center justify-between px-4 py-3">
-        <p className="text-sm font-semibold text-foreground">{t(settings.language, "insp.aria2")}</p>
+      <div className="flex items-center justify-between gap-2 px-4 py-3">
+        <p className="min-w-0 truncate text-sm font-semibold text-foreground">{kindLabel(inspection.kind, settings.language)}</p>
         {onClose ? (
           <button type="button" aria-label={t(settings.language, "onboard.skip")} onClick={onClose} className="flex size-8 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-surface-2 hover:text-foreground">
             <IconClose size={16} />
@@ -142,12 +144,12 @@ export function InspectorPanel({
         {isActiveOnScope ? (
           <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-[4px] bg-black/45 px-2 py-0.5 text-xs font-medium text-white">
             <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-            {t(settings.language, "insp.activeOn", { target: targetLabel(scope, settings.language) })}
+            {t(settings.language, "insp.activeOn", { target: targetLabel(scope, settings.language, monitors) })}
           </span>
         ) : null}
       </div>
 
-      <div className="space-y-4 p-4">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         <div>
           <div className="flex items-center justify-between gap-2">
             <Badge tone={playable ? "accent" : "neutral"}>
@@ -210,24 +212,6 @@ export function InspectorPanel({
           </button>
         </div>
 
-        <Button
-          variant="primary"
-          size="md"
-          className="w-full"
-          disabled={!playable || applyPending}
-          onClick={onApply}
-        >
-          <IconPlay size={14} />
-          <span>
-            {!playable
-              ? t(settings.language, "insp.selectPlayable")
-              : applyPending
-                ? t(settings.language, "insp.applying")
-                : isActiveOnScope
-                  ? t(settings.language, "insp.applyTuning")
-                  : t(settings.language, "insp.applyTo", { target: targetLabel(scope, settings.language) })}
-          </span>
-        </Button>
 
         <div className="pt-1">
           <button
@@ -258,7 +242,7 @@ export function InspectorPanel({
               <div>
                 <div className="mb-1 flex items-center justify-between text-xs">
                   <span className="font-medium text-muted-foreground">{t(settings.language, "insp.playbackSpeed")}</span>
-                  <span className="tabular-nums font-mono text-foreground">{settings.rate}×</span>
+                  <span className="tabular-nums font-mono text-foreground">{settings.rate.toFixed(1)}x</span>
                 </div>
                 <input
                   type="range"
@@ -313,6 +297,26 @@ export function InspectorPanel({
             </div>
           ) : null}
         </div>
+      </div>
+      <div className="shrink-0 border-t border-border p-3">
+        <Button
+          variant="primary"
+          size="md"
+          className="w-full"
+          disabled={!playable || applyPending}
+          onClick={onApply}
+        >
+          <IconPlay size={14} />
+          <span>
+            {!playable
+              ? t(settings.language, "insp.selectPlayable")
+              : applyPending
+                ? t(settings.language, "insp.applying")
+                : isActiveOnScope
+                  ? t(settings.language, "insp.applyTuning")
+                  : t(settings.language, "insp.applyTo", { target: targetLabel(scope, settings.language, monitors) })}
+          </span>
+        </Button>
       </div>
     </aside>
   );

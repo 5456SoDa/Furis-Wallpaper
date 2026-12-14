@@ -49,10 +49,12 @@ pub struct Inspection {
 pub struct LibraryEntry {
     /// Absolute or user-supplied path.
     pub path: String,
-    /// File or folder name.
+    /// Clean display name (site suffix dropped, see clean_name).
     pub name: String,
     /// `package`, `scene`, `image`, `video`, or `directory`.
     pub kind: String,
+    /// `0:32 · 90 MB` style meta line (empty for folders).
+    pub meta: String,
 }
 
 /// A directory listing for the library view.
@@ -260,15 +262,181 @@ pub async fn library_thumbnails(paths: Vec<String>) -> Vec<LibraryThumb> {
 }
 
 fn thumb_for(path: &Path, file_cap: u64) -> Option<String> {
-    if file_kind(path) != Some("image") {
-        return None;
+    match file_kind(path) {
+        Some("image") => {
+            let meta = fs::symlink_metadata(path).ok()?;
+            if !meta.file_type().is_file() || meta.len() > file_cap {
+                return None;
+            }
+            let image = decode_capped(path)?;
+            encode_data_url(&image)
+        }
+        Some("video") => video_thumb_data_url(path),
+        _ => None,
     }
+}
+
+/// One frame from a video via ffmpeg, cached in %TEMP%/furis-thumbs.
+/// Null when ffmpeg is missing or the file does not decode.
+fn video_thumb_data_url(path: &Path) -> Option<String> {
     let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.file_type().is_file() || meta.len() > file_cap {
+    if !meta.file_type().is_file() {
         return None;
     }
-    let image = decode_capped(path)?;
+    let stamp = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())?;
+    let cache_dir = std::env::temp_dir().join("furis-thumbs");
+    fs::create_dir_all(&cache_dir).ok()?;
+    let stem = path.file_stem()?.to_str()?;
+    let safe: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let out = cache_dir.join(format!("{safe}-{stamp}.png"));
+    if !out.is_file() {
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-ss", "1", "-i"])
+            .arg(path)
+            .args(["-frames:v", "1", "-vf", "scale=384:-2"])
+            .arg(&out)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            return None;
+        }
+    }
+    let bytes = fs::read(&out).ok()?;
+    if bytes.len() as u64 > THUMB_LIMIT {
+        return None;
+    }
+    let image = decode_preview_bytes("thumb.png", &bytes)?;
     encode_data_url(&image)
+}
+
+/// Clean title: stem only, `-`/`_` become spaces, a trailing download-site
+/// word (`-wallsflow-com` style) is dropped, Latin words are title-cased.
+/// Ported from the Slint build (app/src/library.rs).
+pub fn clean_name(raw: &str) -> String {
+    let stem = Path::new(raw)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(raw);
+    let words: Vec<&str> = stem
+        .split(|c| c == '-' || c == '_')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let site_words = ["com", "net", "org", "io", "gg", "xyz", "me"];
+    let suffix_site = words.len() >= 3
+        && words
+            .last()
+            .map(|w| site_words.contains(&w.to_ascii_lowercase().as_str()))
+            .unwrap_or(false)
+        && words
+            .get(words.len() - 2)
+            .map(|w| (2..=12).contains(&w.chars().count()))
+            .unwrap_or(false);
+    let keep = if suffix_site {
+        &words[..words.len() - 2]
+    } else {
+        &words[..]
+    };
+    if keep.is_empty() {
+        return "Wallpaper".to_owned();
+    }
+    let mut out = String::new();
+    for (i, w) in keep.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let mut chars = w.chars();
+        match chars.next() {
+            Some(first) => {
+                out.extend(first.to_uppercase());
+                out.push_str(chars.as_str());
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+/// Card meta line: `0:32 · 90 MB` for videos (ffprobe when present),
+/// `Image · 2 MB` style for others. Ported from the Slint build.
+pub fn meta_line(path: &Path, kind: &str) -> String {
+    if kind == "directory" {
+        return String::new();
+    }
+    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let size_text = if size >= 1024 * 1024 {
+        format!("{:.0} MB", size as f64 / 1048576.0)
+    } else if size >= 1024 {
+        format!("{:.0} KB", size as f64 / 1024.0)
+    } else {
+        String::new()
+    };
+    let label = kind_label(kind);
+    if kind == "video" {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(d) = probe_duration_secs(path) {
+            parts.push(format!("{}:{:02}", d / 60, d % 60));
+        }
+        if !size_text.is_empty() {
+            parts.push(size_text);
+        }
+        if parts.is_empty() {
+            label.to_owned()
+        } else {
+            parts.join(" · ")
+        }
+    } else if size_text.is_empty() {
+        label.to_owned()
+    } else {
+        format!("{label} · {size_text}")
+    }
+}
+
+fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "video" => "Video",
+        "image" => "Image",
+        "package" => "Package",
+        "scene" => "Scene",
+        _ => "Folder",
+    }
+}
+
+fn probe_duration_secs(path: &Path) -> Option<u64> {
+    let out = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(path)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.trim().parse::<f64>().ok().map(|d| d.max(0.0) as u64)
 }
 
 /// Limits for every preview decode: 32 MiB of decoder allocations and a
@@ -371,6 +539,7 @@ pub fn default_library_path() -> String {
     for candidate in [
         home.join("Wallpaper"),
         home.join("Pictures"),
+        home.join("Pictures").join("Furis"),
         home.join("Pictures").join("Lumora"),
         home.join("Pictures").join("Iris"),
         home,
@@ -516,7 +685,7 @@ fn inspect_image(path: &Path, len: u64) -> Result<Inspection, String> {
     Ok(Inspection {
         path: path.display().to_string(),
         kind: "image".to_owned(),
-        title: file_title(path),
+        title: clean_name(&file_name(path)),
         description: description.to_owned(),
         preview_data_url: preview,
     })
@@ -526,9 +695,9 @@ fn video_inspection(path: &Path) -> Inspection {
     Inspection {
         path: path.display().to_string(),
         kind: "video".to_owned(),
-        title: file_title(path),
-        description: "Plays in the daemon. The library preview has no thumbnail.".to_owned(),
-        preview_data_url: None,
+        title: clean_name(&file_name(path)),
+        description: "Video wallpaper.".to_owned(),
+        preview_data_url: video_thumb_data_url(path),
     }
 }
 
@@ -715,8 +884,9 @@ fn list_path(path: &Path) -> Result<LibraryListing, String> {
             entries: match kind {
                 Some(kind) => vec![LibraryEntry {
                     path: path.display().to_string(),
-                    name: file_name(path),
+                    name: clean_name(&file_name(path)),
                     kind: kind.to_owned(),
+                    meta: meta_line(path, kind),
                 }],
                 None => Vec::new(),
             },
@@ -764,8 +934,9 @@ fn list_path(path: &Path) -> Result<LibraryListing, String> {
         };
         entries.push(LibraryEntry {
             path: child.display().to_string(),
-            name: name.to_owned(),
+            name: clean_name(&name),
             kind: kind.to_owned(),
+            meta: meta_line(&child, kind),
         });
     }
     entries.sort_by(|left, right| {
@@ -1138,7 +1309,7 @@ mod tests {
         image.save(&path).expect("write png");
         let inspection = inspect_path(&path).expect("inspect");
         assert_eq!(inspection.kind, "image");
-        assert_eq!(inspection.title, "dot");
+        assert_eq!(inspection.title, "Dot");
         let preview = inspection.preview_data_url.expect("preview");
         assert!(preview.starts_with("data:image/png;base64,"), "{preview}");
         let _ = fs::remove_dir_all(&dir);
@@ -1179,7 +1350,7 @@ mod tests {
         let inspection = inspect_path(&path).expect("inspect");
         assert_eq!(inspection.kind, "video");
         assert!(inspection.preview_data_url.is_none());
-        assert!(inspection.description.contains("daemon"));
+        assert_eq!(inspection.description, "Video wallpaper.");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1231,8 +1402,8 @@ mod tests {
             .iter()
             .map(|entry| (entry.name.as_str(), entry.kind.as_str()))
             .collect();
-        assert!(kinds.contains(&("shore.pkg", "package")), "{kinds:?}");
-        assert!(kinds.contains(&("still.png", "image")), "{kinds:?}");
+        assert!(kinds.contains(&("Shore", "package")), "{kinds:?}");
+        assert!(kinds.contains(&("Still", "image")), "{kinds:?}");
         assert!(kinds.contains(&("Night", "scene")), "{kinds:?}");
         assert!(!kinds.iter().any(|(name, _)| *name == "notes.txt"));
         let _ = fs::remove_dir_all(&dir);
@@ -1246,7 +1417,7 @@ pub fn daemon_log_dir() -> String {
 }
 
 const RELEASES_LATEST_URL: &str =
-    "https://api.github.com/repos/5456SoDa/iris-rust-power-window-11/releases/latest";
+    "https://api.github.com/repos/5456SoDa/Furis-Wallpaper/releases/latest";
 
 /// Compare dotted numeric versions ("0.1.6" < "0.1.7"). Returns -1, 0, 1.
 /// Missing parts count as 0. Non-numeric parts stop the comparison there.
@@ -1271,7 +1442,7 @@ pub(crate) fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
 pub async fn check_latest_release() -> Option<String> {
     let current = env!("CARGO_PKG_VERSION");
     let client = reqwest::Client::builder()
-        .user_agent(concat!("lumora/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("furis/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(8))
         .build()
         .ok()?;

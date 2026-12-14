@@ -1,6 +1,7 @@
+import { Plus } from "lucide-react";
 import type { MonitorInfo, MonitorTarget, PageId, TelemetryReport } from "../types";
-import { targetKey, targetLabel, targetsEqual } from "../types";
-import { IconDisplay, IconMenu, IconPlay } from "./ui/Icons";
+import { monitorLabel, targetLabel, targetKey, targetsEqual } from "../types";
+import { IconDisplay, IconMenu } from "./ui/Icons";
 import { t, type Language, type TranslationKey } from "../i18n";
 import { Button } from "./ui/Primitives";
 
@@ -13,6 +14,7 @@ interface TopBarProps {
   canApply: boolean;
   applyPending: boolean;
   onApply: () => void;
+  onAdd: () => void;
   onOpenMobileNav: () => void;
   onOpenDisplays: () => void;
   onSearchFocus: () => void;
@@ -32,19 +34,17 @@ export function TopBar({
   monitors,
   scope,
   onChangeScope,
-  telemetry,
+  telemetry: _telemetry,
   canApply,
   applyPending,
   onApply,
+  onAdd,
   onOpenMobileNav,
-  onOpenDisplays,
-  onSearchFocus,
   language,
 }: TopBarProps) {
   const meta = pageTitles[page];
 
-  const cpuPct = telemetry ? Math.round(telemetry.cpu * 100) : null;
-  const ramPct = telemetry ? Math.round(telemetry.ram_fraction * 100) : null;
+  const showApply = page === "library" && canApply;
 
   return (
     <header style={{ height: "var(--topbar-h)" }} className="glass-chrome flex shrink-0 items-center justify-between gap-3 px-4 lg:px-6">
@@ -61,22 +61,11 @@ export function TopBar({
           <h1 className="truncate text-base font-semibold tracking-tight text-foreground">
             {t(language, meta.title)}
           </h1>
-                    <p className="hidden truncate text-xs text-muted-foreground sm:block">{t(language, meta.hint)}</p>
+          <p className="hidden truncate text-xs text-muted-foreground sm:block">{t(language, meta.hint)}</p>
         </div>
-        {page === "library" ? (
-          <button
-            type="button"
-            onClick={onSearchFocus}
-            className="hidden h-[34px] w-44 items-center justify-between gap-2 rounded-[var(--radius-md)] bg-surface-2 px-3 text-xs text-muted-foreground hover:text-foreground md:inline-flex lg:w-56"
-          >
-            <span className="truncate">{t(language, "lib.searchPlaceholder")}</span>
-            <kbd className="rounded border border-border bg-card px-1 font-mono text-[10px] leading-4">Ctrl K</kbd>
-          </button>
-        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-2.5">
-        {/* Target display quick switcher */}
         {monitors.length <= 3 ? (
           <div
             role="group"
@@ -92,7 +81,7 @@ export function TopBar({
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
-{t(language, "top.allDisplays")}
+              {t(language, "top.allDisplays")}
             </button>
             {monitors.map((monitor) => {
               const target: MonitorTarget = { kind: "connector", name: monitor.connector };
@@ -102,18 +91,19 @@ export function TopBar({
                   key={monitor.connector}
                   type="button"
                   onClick={() => onChangeScope(target)}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-[calc(var(--radius-md)-2px)] px-2.5 font-mono text-xs transition-colors ${
+                  aria-pressed={active}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-[calc(var(--radius-md)-2px)] px-2.5 text-xs transition-colors ${
                     active
                       ? "bg-card font-medium text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <span>{monitor.connector}</span>
+                  <span>{monitorLabel(monitor, language)}</span>
                 </button>
               );
             })}
           </div>
-        ) : (
+        ) : monitors.length > 0 ? (
           <label className="hidden items-center gap-1.5 text-xs text-muted-foreground lg:inline-flex">
             <IconDisplay size={14} />
             <select
@@ -127,57 +117,35 @@ export function TopBar({
                   onChangeScope({ kind: "connector", name: value.slice(10) });
                 }
               }}
-              className="h-8 rounded-[var(--radius-sm)] border border-border bg-input px-2.5 font-mono text-xs text-foreground"
+              className="h-8 rounded-[var(--radius-sm)] border border-border bg-input px-2.5 text-xs text-foreground"
             >
               <option value="all">{t(language, "top.allCount", { count: monitors.length })}</option>
               {monitors.map((monitor) => (
                 <option key={monitor.connector} value={`connector:${monitor.connector}`}>
-                  {monitor.connector} · {monitor.width_px}×{monitor.height_px}
+                  {monitorLabel(monitor, language)} · {monitor.width_px}×{monitor.height_px}
                 </option>
               ))}
             </select>
           </label>
-        )}
-
-        {/* Live telemetry pill linking to Displays */}
-        {telemetry ? (
-          <button
-            type="button"
-            onClick={onOpenDisplays}
-            title={t(language, "top.telemetryTitle")}
-            className="hidden items-center gap-2.5 rounded-[var(--radius-md)] border border-border bg-surface-1 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground xl:inline-flex"
-          >
-            <span className="tabular-nums font-medium text-foreground">
-              CPU {cpuPct}%
-            </span>
-            <span aria-hidden="true" className="text-border-strong">
-              /
-            </span>
-            <span className="tabular-nums">RAM {ramPct}%</span>
-            {telemetry.fullscreen ? (
-              <span className="inline-flex items-center gap-1 font-medium text-warning">
-                <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
-{t(language, "top.fullscreen")}
-              </span>
-            ) : telemetry.on_battery ? (
-              <span className="tabular-nums text-muted-foreground">
-                {t(language, "top.battery")} {Math.round(telemetry.battery * 100)}%
-              </span>
-            ) : null}
-          </button>
         ) : null}
 
-        {page === "library" || canApply ? (
+        {page === "library" ? (
+          <Button variant="primary" size="md" onClick={onAdd} title={t(language, "nav.import")}>
+            <Plus size={15} strokeWidth={1.5} />
+            <span>{t(language, "lib.add")}</span>
+          </Button>
+        ) : null}
+
+        {showApply ? (
           <Button
-            variant="primary"
+            variant="secondary"
             size="md"
             disabled={!canApply || applyPending}
             onClick={onApply}
             title={t(language, "top.applyTitle")}
           >
-            <IconPlay size={14} />
             <span>
-              {applyPending ? t(language, "top.applying") : `${t(language, "top.applyTo")} ${targetLabel(scope, language)}`}
+              {applyPending ? t(language, "top.applying") : `${t(language, "top.applyTo")} ${targetLabel(scope, language, monitors)}`}
             </span>
           </Button>
         ) : null}

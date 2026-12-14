@@ -12,12 +12,14 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",
+    "@tanstack/react-virtual": "^3.14.34",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-dialog": "2.8.4",
     "@tauri-apps/plugin-opener": "^2.7.2",
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

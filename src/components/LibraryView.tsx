@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { LayoutGrid, List, Play, Plus, Star } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -20,8 +22,6 @@ import {
   IconFolder,
   IconFolderUp,
   IconKind,
-  IconLibrary,
-  IconList,
   IconPlay,
   IconRefresh,
   IconSearch,
@@ -47,6 +47,7 @@ interface LibraryViewProps {
   onInspect: (inspection: Inspection) => void;
   onApplyEntry: (entry: LibraryEntry) => void;
   onToggleFavorite: (entry: LibraryEntry) => void;
+  onAddToPlaylist?: (entry: LibraryEntry) => void;
   onStartSlideshow: (items: LibraryEntry[], everySeconds: number) => void;
   onFolderChange?: (path: string) => void;
   onAdd?: () => void;
@@ -160,9 +161,9 @@ export function LibraryView({
   onInspect,
   onApplyEntry,
   onToggleFavorite,
+  onAddToPlaylist,
   onStartSlideshow,
   onFolderChange,
-  onAdd,
   applyPending,
   searchInputRef,
 }: LibraryViewProps) {
@@ -201,7 +202,11 @@ export function LibraryView({
 
   const hydrateThumbs = useCallback(async (items: LibraryEntry[], reset: boolean) => {
     const imagePaths = items
-      .filter((entry) => entry.kind === "image" && (reset || !thumbsRef.current[entry.path]))
+      .filter(
+        (entry) =>
+          (entry.kind === "image" || entry.kind === "video") &&
+          (reset || !thumbsRef.current[entry.path]),
+      )
       .map((entry) => entry.path);
     if (reset) {
       const nextThumbs: Record<string, string> = {};
@@ -335,6 +340,7 @@ export function LibraryView({
       path: item.path,
       name: item.title,
       kind: item.kind,
+      meta: "",
     }));
     void hydrateThumbs(favEntries, false);
   }, [filter, favorites, hydrateThumbs]);
@@ -365,6 +371,7 @@ export function LibraryView({
             path: fav.path,
             name: fav.title,
             kind: fav.kind,
+            meta: "",
           }))
         : entries.filter((entry) => filter === "all" || entry.kind === filter);
 
@@ -427,6 +434,47 @@ export function LibraryView({
     setLastPickedPath(entry.path);
   }
 
+  // TanStack Virtual: only visible cards mount. Grid uses row virtualization
+  // keyed by column count from the container width; list virtualizes rows.
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [gridCols, setGridCols] = useState(3);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      // Card minimum 220px + 14px gap: 3 cols need 688px, 2 cols need 454px.
+      // (Tailwind sm:/lg: breakpoints use viewport width and cut cards at
+      // the right edge once the sidebar narrows the content column.)
+      setGridCols(w >= 700 ? 3 : w >= 470 ? 2 : 1);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const gridRows = useMemo(
+    () => Math.ceil(visible.length / Math.max(1, gridCols)),
+    [visible.length, gridCols],
+  );
+  const gridVirtualizer = useVirtualizer({
+    count: gridRows,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 232,
+    overscan: 2,
+  });
+  const listVirtualizer = useVirtualizer({
+    count: visible.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 52,
+    overscan: 8,
+  });
+  useEffect(() => {
+    listVirtualizer.scrollToIndex(0);
+    gridVirtualizer.scrollToIndex(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible.length, viewMode, folder]);
+
   function handleStartSlideshow() {
     const chosen = visible.filter((e) => e.kind === "image" && pickedSet.has(e.path));
     if (chosen.length === 0) return;
@@ -450,12 +498,6 @@ export function LibraryView({
         }}
         className="glass-panel flex flex-wrap items-center gap-2 rounded-[8px] p-2.5"
       >
-        {onAdd ? (
-          <Button variant="secondary" size="sm" onClick={onAdd} title={t(language, "nav.import")}>
-            <span aria-hidden="true">+</span>
-            <span>{t(language, "lib.add")}</span>
-          </Button>
-        ) : null}
         <Button
           variant="secondary"
           size="sm"
@@ -498,6 +540,32 @@ export function LibraryView({
         >
           {t(language, "lib.default")}
         </Button>
+
+        <div className="relative min-w-[180px] flex-1 sm:max-w-72">
+          <IconSearch
+            size={14}
+            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
+          />
+          <input
+            ref={searchInputRef}
+            type="search"
+            aria-label={t(language, "lib.filterLabel")}
+            placeholder={t(language, "lib.filterPlaceholder")}
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            className="h-8 w-full rounded-[var(--radius-md)] border border-border bg-input pr-7 pl-8 text-xs text-foreground placeholder:text-muted-foreground"
+          />
+          {search ? (
+            <button
+              type="button"
+              aria-label={t(language, "lib.clearSearch")}
+              onClick={() => setSearch("")}
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+            >
+              <IconClose size={12} />
+            </button>
+          ) : null}
+        </div>
 
         {editingPath || breadcrumbs.length === 0 ? (
           <>
@@ -584,34 +652,8 @@ export function LibraryView({
       {/* Search, Filter & Sort Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-52 sm:w-60">
-            <IconSearch
-              size={14}
-              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
-            />
-            <input
-              ref={searchInputRef}
-              type="search"
-              aria-label={t(language, "lib.filterLabel")}
-              placeholder={t(language, "lib.filterPlaceholder")}
-              value={search}
-              onChange={(event) => setSearch(event.currentTarget.value)}
-              className="h-8 w-full rounded-[var(--radius-md)] border border-border bg-input pr-7 pl-8 text-xs text-foreground placeholder:text-muted-foreground"
-            />
-            {search ? (
-              <button
-                type="button"
-                aria-label={t(language, "lib.clearSearch")}
-                onClick={() => setSearch("")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <IconClose size={12} />
-              </button>
-            ) : null}
-          </div>
-
           <div role="group" aria-label={t(language, "lib.filterByType")} className="flex flex-wrap gap-1">
-            {FILTER_ORDER.map((tab) => {
+            {FILTER_ORDER.filter((tab) => tab.value === "all" || tab.value === "favorites" || counts[tab.value as KindFilter] > 0).map((tab) => {
               const active = filter === tab.value;
               const count = counts[tab.value];
               return (
@@ -668,8 +710,8 @@ export function LibraryView({
             value={viewMode}
             onChange={onChangeViewMode}
             options={[
-              { value: "grid", label: t(language, "lib.grid"), icon: <IconLibrary size={13} /> },
-              { value: "list", label: t(language, "lib.list"), icon: <IconList size={13} /> },
+              { value: "grid", label: t(language, "lib.grid"), icon: <LayoutGrid size={13} strokeWidth={1.5} /> },
+              { value: "list", label: t(language, "lib.list"), icon: <List size={13} strokeWidth={1.5} /> },
             ]}
           />
         </div>
@@ -746,7 +788,7 @@ export function LibraryView({
 
       {/* Main Content Region */}
       {loading && filter !== "favorites" ? (
-        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3.5" style={{ gridTemplateColumns: `repeat(${Math.max(1, gridCols)}, minmax(0, 1fr))` }}>
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
@@ -793,216 +835,227 @@ export function LibraryView({
           }
         />
       ) : viewMode === "grid" ? (
-        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-          {visible.map((entry) => {
-            const thumb = thumbs[entry.path];
-            const isSelected = entry.path === selectedPath;
-            const isActive = activePathSet.has(entry.path);
-            const isFav = favoriteSet.has(entry.path);
-            const isPicked = pickedSet.has(entry.path);
-            const playable = isPlayableKind(entry.kind);
-
-            return (
-              <div
-                key={entry.path}
-                className={`group relative flex flex-col overflow-hidden rounded-[8px] bg-surface-1 transition-[opacity,transform] duration-[var(--dur-fast)] ${
-                  isSelected ? "ring-2 ring-inset ring-primary" : ""
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    if (slideshowMode && entry.kind === "image") {
-                      togglePicked(entry, event.shiftKey);
-                      return;
-                    }
-                    void selectEntry(entry);
+        <div
+          ref={scrollRef}
+          className="scroll-stable max-h-[calc(100vh-340px)] min-h-[280px] overflow-y-auto pr-1"
+        >
+          <div className="relative" style={{ height: `${gridVirtualizer.getTotalSize()}px` }}>
+            {gridVirtualizer.getVirtualItems().map((vRow) => {
+              const rowIndex = vRow.index;
+              const rowEntries = visible.slice(rowIndex * gridCols, rowIndex * gridCols + gridCols);
+              return (
+                <div
+                  key={vRow.key}
+                  className="grid gap-3.5"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    gridTemplateColumns: `repeat(${Math.max(1, gridCols)}, minmax(0, 1fr))`,
+                    transform: `translateY(${vRow.start}px)`,
+                    paddingBottom: 14,
                   }}
-                  onDoubleClick={() => {
-                    if (!slideshowMode && playable) onApplyEntry(entry);
-                  }}
-                  className="relative aspect-video w-full overflow-hidden bg-surface-2/80 text-left"
                 >
-                  {thumb ? (
-                    <img
-                      src={thumb}
-                      alt={entry.name}
-                      loading="lazy"
-                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                    />
-                  ) : entry.kind === "video" ? (
-                    <VideoThumb path={entry.path} name={entry.name} language={language} />
-                  ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-muted-foreground">
-                      <IconKind kind={entry.kind} size={24} />
-                      <span className="text-xs font-medium">{kindLabel(entry.kind, language)}</span>
-                    </div>
-                  )}
-
-                  {isActive ? (
-                    <span className="absolute top-2 left-2 inline-flex items-center gap-1" title={t(language, "lib.active")}>
-                      <span aria-hidden="true" className="size-[6px] rounded-full bg-success ring-2 ring-black/30" />
-                      <span className="sr-only">{t(language, "lib.active")}</span>
-                    </span>
-                  ) : null}
-                  {!slideshowMode ? (
-                    <span className="pointer-events-none absolute top-2 right-2 rounded-[4px] bg-black/45 px-1.5 py-0.5 text-[11px] font-medium text-white/85">
-                      {kindLabel(entry.kind, language)}
-                    </span>
-                  ) : null}
-
-                  {slideshowMode && entry.kind === "image" ? (
-                    <span
-                      className={`absolute top-2 right-2 flex size-6 items-center justify-center rounded-[var(--radius-sm)] border ${
-                        isPicked
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-white/50 bg-black/50 text-white"
-                      }`}
-                    >
-                      {isPicked ? <IconCheck size={14} /> : null}
-                    </span>
-                  ) : null}
-                </button>
-
-                <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={() => void selectEntry(entry)}
-                      className="block w-full truncate text-left text-sm font-medium text-foreground hover:text-primary-ink"
-                      title={entry.path}
-                    >
-                      {wallpaperDisplayTitle(entry.name)}
-                    </button>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      {kindLabel(entry.kind, language)}
-                    </p>
-                  </div>
-
-                  {playable ? (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={isFav ? t(language, "lib.unfavorite", { name: entry.name }) : t(language, "lib.favorite", { name: entry.name })}
-                        aria-pressed={isFav}
-                        onClick={() => onToggleFavorite(entry)}
-                        className={`flex size-7 items-center justify-center rounded-[var(--radius-sm)] transition-colors ${
-                          isFav
-                            ? "text-warning"
-                            : "text-muted-foreground opacity-65 hover:bg-surface-2 hover:text-foreground hover:opacity-100"
+                  {rowEntries.map((entry) => {
+                    const thumb = thumbs[entry.path];
+                    const isSelected = entry.path === selectedPath;
+                    const isActive = activePathSet.has(entry.path);
+                    const isFav = favoriteSet.has(entry.path);
+                    const isPicked = pickedSet.has(entry.path);
+                    const playable = isPlayableKind(entry.kind);
+                    return (
+                      <div
+                        key={entry.path}
+                        className={`group relative flex flex-col overflow-hidden rounded-[8px] bg-surface-1 ${
+                          isSelected ? "ring-2 ring-inset ring-primary" : ""
                         }`}
                       >
-                        <IconStar size={14} filled={isFav} />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t(language, "lib.apply", { name: entry.name })}
-                        disabled={applyPending}
-                        onClick={() => onApplyEntry(entry)}
-                        title={t(language, "lib.applyNow")}
-                        className="flex size-7 items-center justify-center rounded-[var(--radius-sm)] bg-surface-2/80 text-foreground transition-colors hover:bg-primary hover:text-primary-foreground disabled:opacity-45"
-                      >
-                        <IconPlay size={12} />
-                      </button>
-                    </div>
-                  ) : null}
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            if (slideshowMode && entry.kind === "image") {
+                              togglePicked(entry, event.shiftKey);
+                              return;
+                            }
+                            void selectEntry(entry);
+                          }}
+                          onDoubleClick={() => {
+                            if (!slideshowMode && playable) onApplyEntry(entry);
+                          }}
+                          className="relative aspect-video w-full overflow-hidden bg-surface-2/80 text-left"
+                        >
+                          {thumb ? (
+                            <img src={thumb} alt={entry.name} loading="lazy" className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]" />
+                          ) : entry.kind === "video" ? (
+                            <VideoThumb path={entry.path} name={entry.name} language={language} />
+                          ) : (
+                            <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-muted-foreground">
+                              <IconKind kind={entry.kind} size={24} />
+                              <span className="text-xs font-medium">{kindLabel(entry.kind, language)}</span>
+                            </div>
+                          )}
+                          {isActive ? (
+                            <span className="absolute top-2 left-2 inline-flex items-center gap-1" title={t(language, "lib.active")}>
+                              <span aria-hidden="true" className="size-[6px] rounded-full bg-success ring-2 ring-black/30" />
+                              <span className="sr-only">{t(language, "lib.active")}</span>
+                            </span>
+                          ) : null}
+                          {!slideshowMode ? (
+                            <span className="pointer-events-none absolute top-2 right-2 rounded-[4px] bg-black/45 px-1.5 py-0.5 text-[11px] font-medium text-white/85">
+                              {kindLabel(entry.kind, language)}
+                            </span>
+                          ) : null}
+                          {slideshowMode && entry.kind === "image" ? (
+                            <span className={`absolute top-2 right-2 flex size-6 items-center justify-center rounded-[var(--radius-sm)] border ${isPicked ? "border-primary bg-primary text-primary-foreground" : "border-white/50 bg-black/50 text-white"}`}>
+                              {isPicked ? <IconCheck size={14} /> : null}
+                            </span>
+                          ) : null}
+                          {/* Hover tools (spek v2.0): star / add-to-playlist / play. No button strip under the card. */}
+                          {playable && !slideshowMode ? (
+                            <span className="absolute right-2 bottom-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                              <span
+                                role="button"
+                                tabIndex={0}
+                                aria-label={isFav ? t(language, "lib.unfavorite", { name: entry.name }) : t(language, "lib.favorite", { name: entry.name })}
+                                aria-pressed={isFav}
+                                title={t(language, "lib.favorite", { name: entry.name })}
+                                onClick={(e) => { e.stopPropagation(); onToggleFavorite(entry); }}
+                                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onToggleFavorite(entry); } }}
+                                className={`flex size-7 items-center justify-center rounded-[6px] bg-black/60 transition-colors ${isFav ? "text-warning" : "text-white hover:bg-black/80"}`}
+                              >
+                                <Star size={13} strokeWidth={1.5} fill={isFav ? "currentColor" : "none"} />
+                              </span>
+                              {onAddToPlaylist ? (
+                                <span
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-label={t(language, "insp.addToPlaylist")}
+                                  title={t(language, "insp.addToPlaylist")}
+                                  onClick={(e) => { e.stopPropagation(); onAddToPlaylist(entry); }}
+                                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onAddToPlaylist(entry); } }}
+                                  className="flex size-7 items-center justify-center rounded-[6px] bg-black/60 text-white transition-colors hover:bg-black/80"
+                                >
+                                  <Plus size={13} strokeWidth={1.5} />
+                                </span>
+                              ) : null}
+                              <span
+                                role="button"
+                                tabIndex={0}
+                                aria-label={t(language, "lib.apply", { name: entry.name })}
+                                title={t(language, "lib.applyNow")}
+                                onClick={(e) => { e.stopPropagation(); if (!applyPending) onApplyEntry(entry); }}
+                                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); if (!applyPending) onApplyEntry(entry); } }}
+                                className={`flex size-7 items-center justify-center rounded-[6px] bg-black/60 text-white transition-colors hover:bg-primary ${applyPending ? "opacity-45" : ""}`}
+                              >
+                                <Play size={12} strokeWidth={1.5} />
+                              </span>
+                            </span>
+                          ) : null}
+                        </button>
+                        <div className="px-3 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() => void selectEntry(entry)}
+                            className="block w-full truncate text-left text-sm font-medium text-foreground hover:text-primary-ink"
+                            title={entry.path}
+                          >
+                            {wallpaperDisplayTitle(entry.name)}
+                          </button>
+                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                            {entry.meta || kindLabel(entry.kind, language)}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-[8px] bg-surface-1">
-          <table className="w-full border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-border bg-surface-2/60 text-xs font-medium text-muted-foreground">
-                <th className="px-4 py-2.5">{t(language, "lib.nameCol")}</th>
-                <th className="px-3 py-2.5">{t(language, "lib.typeCol")}</th>
-                <th className="px-3 py-2.5">{t(language, "lib.statusCol")}</th>
-                <th className="px-4 py-2.5 text-right">{t(language, "lib.actionsCol")}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {visible.map((entry) => {
+        <div className="overflow-hidden rounded-[8px] bg-surface-1">
+          <div className="grid grid-cols-[1fr_90px_110px_120px] border-b border-border bg-surface-2/60 px-4 py-2.5 text-xs font-medium text-muted-foreground">
+            <span>{t(language, "lib.nameCol")}</span>
+            <span>{t(language, "lib.typeCol")}</span>
+            <span>{t(language, "lib.statusCol")}</span>
+            <span className="text-right">{t(language, "lib.actionsCol")}</span>
+          </div>
+          <div ref={scrollRef} className="scroll-stable relative max-h-[calc(100vh-340px)] min-h-[280px] overflow-y-auto">
+            <div className="relative w-full" style={{ height: `${listVirtualizer.getTotalSize()}px` }}>
+              {listVirtualizer.getVirtualItems().map((vRow) => {
+                const entry = visible[vRow.index];
+                if (!entry) return null;
                 const isSelected = entry.path === selectedPath;
                 const isActive = activePathSet.has(entry.path);
                 const isFav = favoriteSet.has(entry.path);
                 const playable = isPlayableKind(entry.kind);
-
                 return (
-                  <tr
-                    key={entry.path}
-                    className={`transition-colors ${
-                      isSelected ? "bg-primary-tint/50" : "hover:bg-surface-2/50"
-                    }`}
+                  <div
+                    key={vRow.key}
+                    className={`grid grid-cols-[1fr_90px_110px_120px] items-center border-b border-border px-4 text-sm transition-colors ${isSelected ? "bg-primary-tint/50" : "hover:bg-surface-2/50"}`}
+                    style={{ position: "absolute", top: 0, left: 0, width: "100%", height: `${vRow.size}px`, transform: `translateY(${vRow.start}px)` }}
                   >
-                    <td className="px-4 py-2.5">
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          if (slideshowMode && entry.kind === "image") {
-                            togglePicked(entry, event.shiftKey);
-                            return;
-                          }
-                          void selectEntry(entry);
-                        }}
-                        className="flex items-center gap-2.5 text-left font-medium text-foreground hover:text-primary-ink"
-                      >
-                        <IconKind kind={entry.kind} size={16} />
-                        <span className="max-w-[320px] truncate">{entry.name}</span>
-                      </button>
-                    </td>
-                    <td className="px-3 py-2.5 text-xs text-muted-foreground">
-                      {kindLabel(entry.kind, language)}
-                    </td>
-                    <td className="px-3 py-2.5">
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        if (slideshowMode && entry.kind === "image") {
+                          togglePicked(entry, event.shiftKey);
+                          return;
+                        }
+                        void selectEntry(entry);
+                      }}
+                      className="flex min-w-0 items-center gap-2.5 text-left font-medium text-foreground hover:text-primary-ink"
+                    >
+                      <IconKind kind={entry.kind} size={16} />
+                      <span className="truncate">{wallpaperDisplayTitle(entry.name)}</span>
+                      {entry.meta ? <span className="hidden shrink-0 text-xs text-muted-foreground lg:inline">{entry.meta}</span> : null}
+                    </button>
+                    <span className="px-3 text-xs text-muted-foreground">{kindLabel(entry.kind, language)}</span>
+                    <span className="px-3">
                       {isActive ? (
-                        <Badge tone="success" dot>
-                          {t(language, "lib.active")}
-                        </Badge>
+                        <Badge tone="success" dot>{t(language, "lib.active")}</Badge>
                       ) : slideshowMode && pickedSet.has(entry.path) ? (
                         <Badge tone="accent">{t(language, "lib.selected")}</Badge>
                       ) : (
-                        <span className="text-xs text-muted-foreground">
-                          {playable ? t(language, "lib.ready") : t(language, "lib.folderKind")}
-                        </span>
+                        <span className="text-xs text-muted-foreground">{playable ? t(language, "lib.ready") : t(language, "lib.folderKind")}</span>
                       )}
-                    </td>
-                    <td className="px-4 py-2.5 text-right">
+                    </span>
+                    <span className="px-4 text-right">
                       {playable ? (
-                        <div className="inline-flex items-center gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
+                        <span className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
                             aria-label={isFav ? t(language, "lib.unfavorite", { name: entry.name }) : t(language, "lib.favorite", { name: entry.name })}
+                            aria-pressed={isFav}
                             onClick={() => onToggleFavorite(entry)}
+                            className={`flex size-7 items-center justify-center rounded-[6px] transition-colors ${isFav ? "text-warning" : "text-muted-foreground hover:bg-surface-2 hover:text-foreground"}`}
                           >
-                            <IconStar size={14} filled={isFav} />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
+                            <Star size={13} strokeWidth={1.5} fill={isFav ? "currentColor" : "none"} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={t(language, "lib.apply", { name: entry.name })}
                             disabled={applyPending}
                             onClick={() => onApplyEntry(entry)}
+                            title={t(language, "lib.applyNow")}
+                            className="flex size-7 items-center justify-center rounded-[6px] bg-surface-2/80 text-foreground transition-colors hover:bg-primary hover:text-primary-foreground disabled:opacity-45"
                           >
-                            {t(language, "lib.applyBtn")}
-                          </Button>
-                        </div>
+                            <Play size={12} strokeWidth={1.5} />
+                          </button>
+                        </span>
                       ) : (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => void selectEntry(entry)}
-                        >
+                        <Button size="sm" variant="ghost" onClick={() => void selectEntry(entry)}>
                           {t(language, "lib.open")}
                         </Button>
                       )}
-                    </td>
-                  </tr>
+                    </span>
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
+            </div>
+          </div>
         </div>
       )}
     </div>

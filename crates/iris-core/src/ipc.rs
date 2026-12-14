@@ -509,6 +509,12 @@ pub struct TelemetryReport {
     pub charging: bool,
     /// A fullscreen or borderless game is in front.
     pub fullscreen: bool,
+    /// CPU of the daemon process only, `0.0..=1.0` (1.0 = one core).
+    #[serde(default)]
+    pub engine_cpu: f32,
+    /// Resident bytes of the daemon process only.
+    #[serde(default)]
+    pub engine_ram_used: u64,
 }
 
 /// JSON-RPC error object.
@@ -1055,6 +1061,8 @@ mod tests {
             on_battery: false,
             charging: false,
             fullscreen: false,
+            engine_cpu: 0.05,
+            engine_ram_used: 42 * 1024 * 1024,
         };
         let response = IpcResponse::success(
             RequestId::Number(4),

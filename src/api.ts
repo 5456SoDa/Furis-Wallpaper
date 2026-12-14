@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ManagerSettings, SavedWallpaper } from "./settings";
 import type {
   DaemonStatus,
   ExtensionStatus,
@@ -133,4 +134,76 @@ export function gnomeExtensionStatus(): Promise<ExtensionStatus> {
 
 export function installGnomeExtension(): Promise<ExtensionStatus> {
   return invoke<ExtensionStatus>("install_gnome_extension");
+}
+
+/* ------------- SQLite persistence (Tauri Rust store) ------------- */
+
+export interface ManagerPersisted {
+  settings: ManagerSettings;
+  favorites: SavedWallpaper[];
+  recent: SavedWallpaper[];
+  playlist: SavedWallpaper[];
+  playlistMeta: {
+    enabled: boolean;
+    minutes: number;
+    seconds: number;
+    shuffle: boolean;
+  };
+}
+
+/** Settings fields the Rust store owns (mirrors store::Settings). */
+export type PersistedSettings = Omit<ManagerSettings, "favorites" | "recent" | "playlist"> & {
+  favorites?: SavedWallpaper[];
+  recent?: SavedWallpaper[];
+  playlist?: SavedWallpaper[];
+};
+
+export function loadManagerState(): Promise<ManagerPersisted> {
+  return invoke<ManagerPersisted>("load_manager_state");
+}
+
+export function saveSettingsCmd(settings: ManagerSettings): Promise<void> {
+  const { favorites: _f, recent: _r, playlist: _p, ...rest } = settings;
+  return invoke("save_settings_cmd", { settings: rest });
+}
+
+export function saveCollectionsCmd(
+  favorites: SavedWallpaper[],
+  recent: SavedWallpaper[],
+  playlist: SavedWallpaper[],
+  playlistMeta: ManagerPersisted["playlistMeta"],
+): Promise<void> {
+  return invoke("save_collections_cmd", {
+    favorites,
+    recent,
+    playlist,
+    playlistMeta,
+  });
+}
+
+export function importLegacySettings(
+  settings: ManagerSettings,
+  favorites: SavedWallpaper[],
+  recent: SavedWallpaper[],
+  playlist: SavedWallpaper[],
+  playlistMeta: ManagerPersisted["playlistMeta"],
+): Promise<boolean> {
+  const { favorites: _f, recent: _r, playlist: _p, ...rest } = settings;
+  return invoke<boolean>("import_legacy_settings", {
+    settings: rest,
+    favorites,
+    recent,
+    playlist,
+    playlistMeta,
+  });
+}
+
+/** Apply Mica/Acrylic window glass. Returns true when glass was applied. */
+export function setWindowGlass(
+  preset: number,
+  opacity: number,
+  dark: boolean,
+  enabled: boolean,
+): Promise<boolean> {
+  return invoke<boolean>("set_window_glass", { preset, opacity, dark, enabled }).catch(() => false);
 }

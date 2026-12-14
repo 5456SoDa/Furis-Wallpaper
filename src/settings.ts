@@ -50,6 +50,14 @@ export interface ManagerSettings {
   shufflePlaylist: boolean;
   sidebarCollapsed: boolean;
   libraryViewMode: LibraryViewMode;
+  /** Glass preset index 0-4 (design/tokens.json glassPresets). */
+  glassPreset: number;
+  /** Window glass opacity 0.15-0.85. */
+  glassOpacity: number;
+  /** Apply Mica/Acrylic window glass (off = solid colour). */
+  acrylic: boolean;
+  /** Reduce motion preference stored with the manager settings. */
+  reducedMotion: boolean;
 }
 
 /** Ready-made accent colours for the appearance section. */
@@ -166,6 +174,10 @@ export const defaultSettings: ManagerSettings = {
   shufflePlaylist: false,
   sidebarCollapsed: false,
   libraryViewMode: "grid",
+  glassPreset: 4,
+  glassOpacity: 0.8,
+  acrylic: true,
+  reducedMotion: false,
 };
 
 export function rememberWallpaper(
@@ -308,6 +320,18 @@ export function sanitizeSettings(parsed: unknown): ManagerSettings {
   if (sidebarCollapsed !== undefined) next.sidebarCollapsed = sidebarCollapsed;
   const viewMode = str("libraryViewMode");
   if (viewMode === "grid" || viewMode === "list") next.libraryViewMode = viewMode;
+  const glassPreset = num("glassPreset");
+  if (glassPreset !== undefined && Number.isInteger(glassPreset) && glassPreset >= 0 && glassPreset <= 4) {
+    next.glassPreset = glassPreset;
+  }
+  const glassOpacity = num("glassOpacity");
+  if (glassOpacity !== undefined && glassOpacity >= 0.15 && glassOpacity <= 0.85) {
+    next.glassOpacity = glassOpacity;
+  }
+  const acrylic = bool("acrylic");
+  if (acrylic !== undefined) next.acrylic = acrylic;
+  const reducedMotion = bool("reducedMotion");
+  if (reducedMotion !== undefined) next.reducedMotion = reducedMotion;
   return next;
 }
 
@@ -318,3 +342,21 @@ export function saveSettings(settings: ManagerSettings) {
     // Ignore quota failures in restricted preview contexts.
   }
 }
+
+/** Glass presets from design/tokens.json (spek v2.0 section 3). */
+export interface GlassPresetDef {
+  name: string;
+  tintBase: string;
+  alpha: number;
+  accent: string;
+  onAccent: string;
+  borderGlass: string;
+}
+
+export const GLASS_PRESETS: GlassPresetDef[] = [
+  { name: "Sakura Glass", tintBase: "#26121E", alpha: 0.74, accent: "#FB7185", onAccent: "#2A0813", borderGlass: "rgba(251,113,133,0.18)" },
+  { name: "Aurora Violet", tintBase: "#141224", alpha: 0.76, accent: "#A78BFA", onAccent: "#120B29", borderGlass: "rgba(167,139,250,0.16)" },
+  { name: "Ocean Mist", tintBase: "#0E1C28", alpha: 0.76, accent: "#38BDF8", onAccent: "#082032", borderGlass: "rgba(56,189,248,0.16)" },
+  { name: "Mint Breeze", tintBase: "#0C201B", alpha: 0.76, accent: "#34D399", onAccent: "#052E16", borderGlass: "rgba(52,211,153,0.16)" },
+  { name: "Obsidian Frost", tintBase: "#0C0E13", alpha: 0.8, accent: "#E2E8F0", onAccent: "#0F172A", borderGlass: "rgba(255,255,255,0.12)" },
+];
