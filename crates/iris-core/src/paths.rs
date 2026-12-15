@@ -20,6 +20,11 @@ pub fn state_dir_from(
     xdg_state_home: Option<&OsStr>,
     home: Option<&OsStr>,
 ) -> PathBuf {
+    // On non-Windows targets the `#[cfg(windows)]` block below is compiled out,
+    // so mark the parameter as intentionally unused there.
+    #[cfg(not(windows))]
+    let _ = local_app_data;
+
     fn non_empty(v: Option<&OsStr>) -> Option<&OsStr> {
         v.filter(|s| !s.is_empty())
     }
@@ -31,7 +36,10 @@ pub fn state_dir_from(
         return PathBuf::from(xdg).join("iris");
     }
     if let Some(home) = non_empty(home) {
-        return PathBuf::from(home).join(".local").join("state").join("iris");
+        return PathBuf::from(home)
+            .join(".local")
+            .join("state")
+            .join("iris");
     }
     std::env::temp_dir().join("iris")
 }
@@ -44,7 +52,11 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn xdg_state_home_wins_on_unix() {
-        let dir = state_dir_from(None, Some(OsStr::new("/x/state")), Some(OsStr::new("/home/a")));
+        let dir = state_dir_from(
+            None,
+            Some(OsStr::new("/x/state")),
+            Some(OsStr::new("/home/a")),
+        );
         assert_eq!(dir, PathBuf::from("/x/state/iris"));
     }
 
@@ -62,6 +74,11 @@ mod tests {
             Some(OsStr::new(r"C:\xdg")),
             Some(OsStr::new(r"C:\Users\a")),
         );
-        assert_eq!(dir, PathBuf::from(r"C:\Users\a\AppData\Local").join("iris").join("state"));
+        assert_eq!(
+            dir,
+            PathBuf::from(r"C:\Users\a\AppData\Local")
+                .join("iris")
+                .join("state")
+        );
     }
 }
