@@ -143,13 +143,23 @@ fn load_image_file(path: &Path) -> Result<DecodedTexture, Error> {
     if meta.len() > MAX_FILE_BYTES {
         return Err(Error::Load(format!("{} exceeds 256 MiB", path.display())));
     }
-    let image = image::ImageReader::open(path)
+    let mut reader = image::ImageReader::open(path)
         .map_err(|err| Error::Image(format!("{}: {err}", path.display())))?
         .with_guessed_format()
-        .map_err(|err| Error::Image(err.to_string()))?
+        .map_err(|err| Error::Image(err.to_string()))?;
+    reader.limits(engine_limits());
+    let image = reader
         .decode()
         .map_err(|err| Error::Image(err.to_string()))?;
     decoded_from_dynamic(image)
+}
+
+fn engine_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_FILE_BYTES);
+    limits.max_image_width = Some(MAX_DIMENSION);
+    limits.max_image_height = Some(MAX_DIMENSION);
+    limits
 }
 
 fn load_package(path: &Path) -> Result<DecodedTexture, Error> {
@@ -349,7 +359,13 @@ fn decode_tex(bytes: &[u8]) -> Result<Option<DecodedTexture>, Error> {
 }
 
 fn decode_memory(bytes: &[u8]) -> Result<DecodedTexture, Error> {
-    let image = image::load_from_memory(bytes).map_err(|err| Error::Image(err.to_string()))?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|err| Error::Image(err.to_string()))?;
+    reader.limits(engine_limits());
+    let image = reader
+        .decode()
+        .map_err(|err| Error::Image(err.to_string()))?;
     decoded_from_dynamic(image)
 }
 
@@ -708,5 +724,30 @@ mod tests {
         let text = err.to_string();
         assert!(text.contains(&path.display().to_string()), "{text}");
         assert!(!matches!(err, Error::Unsupported(_)));
+    }
+
+    #[test]
+    fn huge_header_png_is_rejected_before_allocating() {
+        // PNG signature + IHDR chunk claiming 60000x60000.
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+            png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            png.extend_from_slice(kind);
+            png.extend_from_slice(data);
+            png.extend_from_slice(&[0, 0, 0, 0]); // CRC not checked before limits
+        };
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&60_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&60_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(b"IHDR", &ihdr);
+        assert!(decode_memory(&png).is_err());
+
+        let dir = std::env::temp_dir().join(format!("iris-load-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("bomb.png");
+        std::fs::write(&path, &png).expect("write");
+        assert!(load_image_file(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

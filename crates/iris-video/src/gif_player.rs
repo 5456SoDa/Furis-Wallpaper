@@ -12,6 +12,13 @@ use image::{AnimationDecoder, ImageDecoder, RgbaImage};
 
 use crate::error::Error;
 
+const MAX_GIF_FRAMES: usize = 600;
+const MAX_GIF_TOTAL_BYTES: usize = 512 * 1024 * 1024;
+
+fn gif_frame_budget_ok(count: usize, total_bytes: usize) -> bool {
+    count <= MAX_GIF_FRAMES && total_bytes <= MAX_GIF_TOTAL_BYTES
+}
+
 /// One composed GIF picture and how long it stays on screen.
 #[derive(Debug, Clone)]
 pub struct GifFrame {
@@ -41,14 +48,27 @@ impl GifPlayer {
         }
         let file = std::fs::File::open(path).map_err(|err| Error::open(path, err.to_string()))?;
         let reader = std::io::BufReader::new(file);
-        let decoder = image::codecs::gif::GifDecoder::new(reader)
+        let mut decoder = image::codecs::gif::GifDecoder::new(reader)
+            .map_err(|err| Error::open(path, err.to_string()))?;
+        decoder
+            .set_limits({
+                let mut l = image::Limits::default();
+                l.max_alloc = Some(256 * 1024 * 1024);
+                l.max_image_width = Some(16_384);
+                l.max_image_height = Some(16_384);
+                l
+            })
             .map_err(|err| Error::open(path, err.to_string()))?;
         let (width, height) = decoder.dimensions();
         if width == 0 || height == 0 {
             return Err(Error::open(path, "GIF has a zero dimension"));
         }
+        if width > 16_384 || height > 16_384 {
+            return Err(Error::open(path, "GIF is larger than 16384 px"));
+        }
         let gif = decoder;
         let mut frames = Vec::new();
+        let mut total_bytes = 0usize;
         for frame in gif.into_frames() {
             let frame = frame.map_err(|err| Error::open(path, err.to_string()))?;
             let (numer, denom) = frame.delay().numer_denom_ms();
@@ -63,6 +83,11 @@ impl GifPlayer {
             if fw != width || fh != height {
                 return Err(Error::open(path, "GIF frame size changed mid-stream"));
             }
+            let total = total_bytes + buffer.as_raw().len();
+            if !gif_frame_budget_ok(frames.len() + 1, total) {
+                return Err(Error::open(path, "GIF is too large to decode"));
+            }
+            total_bytes = total;
             frames.push(GifFrame {
                 width,
                 height,
@@ -161,5 +186,27 @@ mod tests {
         let path = Path::new("iris-gif-missing.gif");
         let err = GifPlayer::open(path).expect_err("missing file opens");
         assert!(err.to_string().contains("iris-gif-missing.gif"));
+    }
+
+    #[test]
+    fn gif_frame_budget_caps_frames_and_bytes() {
+        assert!(gif_frame_budget_ok(600, 600 * 1024));
+        assert!(!gif_frame_budget_ok(601, 1024));
+        assert!(!gif_frame_budget_ok(1, MAX_GIF_TOTAL_BYTES + 1));
+    }
+
+    #[test]
+    fn small_gif_still_opens() {
+        let path = std::env::temp_dir().join(format!("iris-gif-{}.gif", std::process::id()));
+        let mut bytes = Vec::new();
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(&mut bytes);
+            let frame = image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]));
+            enc.encode_frame(image::Frame::new(frame)).expect("encode");
+        }
+        std::fs::write(&path, &bytes).expect("write");
+        let player = GifPlayer::open(&path).expect("open");
+        assert_eq!(player.frame_count(), 1);
+        let _ = std::fs::remove_file(&path);
     }
 }
