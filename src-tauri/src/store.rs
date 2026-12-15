@@ -240,19 +240,41 @@ fn migrate_legacy(conn: &Connection, db: &Path) {
     }
     // Optional settings.json export (manual migration path). Parse leniently:
     // unknown or wrong-typed fields keep defaults, same rule as the old UI.
-    let legacy = dir.join("settings.json");
-    if legacy.is_file() {
-        if let Ok(text) = std::fs::read_to_string(&legacy) {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-                if let Some(obj) = value.as_object() {
-                    let mut next = settings.clone();
-                    apply_legacy(obj, &mut next);
-                    let _ = save_settings_blocking(conn, &next);
-                    // Keep the file as a backup; do not delete user data.
+    // Apply only once so later in-app changes are not overwritten on relaunch.
+    if !legacy_settings_migrated(conn) {
+        let legacy = dir.join("settings.json");
+        if legacy.is_file() {
+            if let Ok(text) = std::fs::read_to_string(&legacy) {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if let Some(obj) = value.as_object() {
+                        let mut next = settings.clone();
+                        apply_legacy(obj, &mut next);
+                        let _ = save_settings_blocking(conn, &next);
+                        // Keep the file as a backup; do not delete user data.
+                    }
                 }
             }
         }
+        // Mark even when the file is absent so the check is not repeated.
+        mark_legacy_settings_migrated(conn);
     }
+}
+
+fn legacy_settings_migrated(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT COUNT(*) FROM app_meta WHERE key = 'legacy_settings_v1'",
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .unwrap_or(0)
+        > 0
+}
+
+fn mark_legacy_settings_migrated(conn: &Connection) {
+    let _ = conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('legacy_settings_v1', '1')",
+        [],
+    );
 }
 
 fn apply_legacy(obj: &serde_json::Map<String, serde_json::Value>, s: &mut Settings) {
@@ -641,6 +663,29 @@ mod tests {
         let conn = open_store(&path).expect("open");
         let loaded = load_settings_blocking(&conn).expect("load");
         assert_eq!(loaded.library_path, lib.display().to_string());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn legacy_settings_json_is_applied_once() {
+        let path = scratch("legacy-json");
+        let dir = path.parent().expect("dir");
+        std::fs::write(dir.join("settings.json"), r#"{"language":"th","volume":0.25}"#).expect("legacy");
+        let conn = open_store(&path).expect("open");
+        let first = load_settings_blocking(&conn).expect("load");
+        assert_eq!(first.language, "th");
+        assert_eq!(first.volume, 0.25);
+
+        let mut changed = first.clone();
+        changed.language = "en".to_owned();
+        changed.volume = 0.9;
+        save_settings_blocking(&conn, &changed).expect("save");
+        drop(conn);
+
+        let conn = open_store(&path).expect("reopen");
+        let second = load_settings_blocking(&conn).expect("load again");
+        assert_eq!(second.language, "en");
+        assert_eq!(second.volume, 0.9);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
