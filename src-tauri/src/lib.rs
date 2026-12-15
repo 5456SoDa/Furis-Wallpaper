@@ -8,6 +8,7 @@ mod glass;
 mod gnome;
 mod import_url;
 mod persist;
+mod safemode;
 mod store;
 mod supervisor;
 
@@ -34,6 +35,7 @@ async fn retry_safe_mode(
     state: tauri::State<'_, SafeMode>,
     client: tauri::State<'_, DaemonClient>,
 ) -> Result<(), String> {
+    let _ = safemode::clear();
     state.0.store(false, Ordering::SeqCst);
     supervisor::ensure_running(&client)
         .await
@@ -47,7 +49,7 @@ pub fn run() {
     let client = DaemonClient::local();
     let quitting = Arc::new(AtomicBool::new(false));
     let quitting_for_run = Arc::clone(&quitting);
-    let safe_mode = Arc::new(AtomicBool::new(false));
+    let safe_mode = Arc::new(AtomicBool::new(safemode::is_active()));
     let muted = Arc::new(AtomicBool::new(false));
 
     let conn = match store::open_store(&store::db_path()) {
@@ -258,7 +260,13 @@ fn install_tray(
 
     let status_boot = status.clone();
     let client_boot = client.clone();
+    let safe_boot = Arc::clone(&safe_mode);
     tauri::async_runtime::spawn(async move {
+        if safe_boot.load(Ordering::SeqCst) {
+            let _ =
+                status_boot.set_text("Furis: Safe Mode — desktop wallpaper restored".to_owned());
+            return;
+        }
         match supervisor::ensure_running(&client_boot).await {
             Ok(()) => {
                 if let Ok(monitors) = client_boot.list_monitors().await {
@@ -328,6 +336,7 @@ fn install_tray(
                 if crashes.len() >= 3 {
                     watch_safe.store(true, Ordering::SeqCst);
                     let last = last_wallpaper_name();
+                    let _ = safemode::activate(&last);
                     let restored = restore_original_wallpaper();
                     tracing::error!(
                         "safe mode: daemon stopped 3 times in 60 s. Last wallpaper: {last}. Desktop restored: {restored}"
