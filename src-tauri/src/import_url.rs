@@ -29,7 +29,7 @@ pub struct ImportedMedia {
     pub bytes: u64,
 }
 
-/// Fetch `url` and store it under `Pictures/Lumora/Imports`.
+/// Fetch `url` and store it under `Pictures/Furis/Imports`.
 #[tauri::command]
 pub async fn import_media_url(url: String) -> Result<ImportedMedia, String> {
     let start = validate_url(&url)?;
@@ -370,7 +370,11 @@ fn import_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "download: HOME is not set".to_owned())?;
     // One fixed folder on every platform, so the path in the UI is the path
     // the file lands in.
-    Ok(home.join("Pictures").join("Lumora").join("Imports"))
+    Ok(import_dir_under(&home))
+}
+
+fn import_dir_under(home: &Path) -> PathBuf {
+    home.join("Pictures").join("Furis").join("Imports")
 }
 
 #[cfg(test)]
@@ -452,5 +456,17 @@ mod tests {
         drop(file);
         assert_eq!(fs::read(&target).expect("target"), b"keep");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn imports_land_in_pictures_furis_imports() {
+        let dir = import_dir_under(Path::new("/home/a"));
+        assert_eq!(
+            dir,
+            Path::new("/home/a")
+                .join("Pictures")
+                .join("Furis")
+                .join("Imports")
+        );
     }
 }

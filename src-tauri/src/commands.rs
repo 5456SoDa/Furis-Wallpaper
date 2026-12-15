@@ -526,29 +526,33 @@ fn saved_settings_path() -> PathBuf {
     base.join("iris").join("library-folder.txt")
 }
 
-/// Folder the library should open when the user has not chosen one.
-#[tauri::command]
-pub fn default_library_path() -> String {
-    let Some(home) = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-    else {
-        return String::new();
-    };
-    for candidate in [
+fn pick_library_dir(home: &Path) -> PathBuf {
+    let candidates = [
         home.join("Wallpaper"),
-        home.join("Pictures"),
         home.join("Pictures").join("Furis"),
         home.join("Pictures").join("Lumora"),
         home.join("Pictures").join("Iris"),
-        home,
-    ] {
+        home.join("Pictures"),
+    ];
+    for candidate in &candidates {
         if candidate.is_dir() {
-            return candidate.display().to_string();
+            return candidate.clone();
         }
     }
-    String::new()
+    home.to_path_buf()
+}
+
+/// Folder the library should open when the user has not chosen one.
+#[tauri::command]
+pub fn default_library_path() -> String {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    match home {
+        Some(home) => pick_library_dir(&home).display().to_string(),
+        None => String::new(),
+    }
 }
 
 /// Ping the daemon and spawn it when the socket is down.
@@ -1407,6 +1411,20 @@ mod tests {
         assert!(kinds.contains(&("Night", "scene")), "{kinds:?}");
         assert!(!kinds.iter().any(|(name, _)| *name == "notes.txt"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_library_prefers_wallpaper_then_furis_then_pictures() {
+        let home = scratch("lib-order");
+        std::fs::create_dir_all(home.join("Pictures")).expect("pictures");
+        assert_eq!(pick_library_dir(&home), home.join("Pictures"));
+        std::fs::create_dir_all(home.join("Pictures").join("Furis")).expect("furis");
+        assert_eq!(pick_library_dir(&home), home.join("Pictures").join("Furis"));
+        std::fs::create_dir_all(home.join("Pictures").join("Lumora")).expect("lumora");
+        assert_eq!(pick_library_dir(&home), home.join("Pictures").join("Furis"));
+        std::fs::create_dir_all(home.join("Wallpaper")).expect("wallpaper");
+        assert_eq!(pick_library_dir(&home), home.join("Wallpaper"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
 
