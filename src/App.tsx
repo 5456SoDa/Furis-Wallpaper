@@ -999,7 +999,7 @@ function App() {
 
           {detailOpen && inspection ? (
             <div className="fixed inset-x-0 bottom-0 z-40" style={{ top: 44 }}>
-              <div aria-hidden="true" className="absolute inset-0 bg-black/40" onClick={() => { setDetailOpen(false); (lastCardRef.current as HTMLElement | null)?.focus?.(); }} />
+              <div aria-hidden="true" className="absolute inset-0 bg-scrim" onClick={() => { setDetailOpen(false); (lastCardRef.current as HTMLElement | null)?.focus?.(); }} />
               <div ref={drawerRef} style={{ width: "min(var(--detail-w), 92vw)" }} className="absolute inset-y-0 right-0">
                 <InspectorPanel
                   inspection={inspection}
