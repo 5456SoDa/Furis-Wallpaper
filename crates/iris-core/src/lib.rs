@@ -14,6 +14,7 @@ pub mod config;
 pub mod error;
 pub mod ipc;
 pub mod logging;
+pub mod paths;
 pub mod transport;
 
 pub use config::{named_pipe_path, DaemonConfig, IpcEndpoint, LogConfig};
@@ -27,6 +28,7 @@ pub use ipc::{
 #[cfg(windows)]
 pub use iris_backend_windows::NamedPipeListener;
 pub use logging::{init as init_logging, log_dir, log_file};
+pub use paths::{state_dir, state_dir_from};
 #[cfg(unix)]
 pub use transport::bind_unix;
 pub use transport::{read_payload, write_bytes, write_payload};

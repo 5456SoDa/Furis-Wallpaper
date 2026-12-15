@@ -779,18 +779,7 @@ fn extension_stamp_ready(text: &str) -> bool {
 }
 
 fn state_dir() -> PathBuf {
-    if let Some(path) = std::env::var_os("XDG_STATE_HOME").filter(|path| !path.is_empty()) {
-        return PathBuf::from(path).join("iris");
-    }
-    #[cfg(windows)]
-    if let Some(path) = std::env::var_os("LOCALAPPDATA").filter(|path| !path.is_empty()) {
-        return PathBuf::from(path).join("iris").join("state");
-    }
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    home.join(".local").join("state").join("iris")
+    iris_core::state_dir()
 }
 
 fn state_path() -> PathBuf {

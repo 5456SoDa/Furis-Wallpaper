@@ -369,17 +369,9 @@ fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     }
 }
 
-/// State folder shared with the daemon (`%LOCALAPPDATA%\iris\state`).
-fn state_dir() -> std::path::PathBuf {
-    if let Some(path) = std::env::var_os("LOCALAPPDATA").filter(|p| !p.is_empty()) {
-        return std::path::PathBuf::from(path).join("iris").join("state");
-    }
-    std::path::PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap_or_default()).join("iris")
-}
-
 /// File name of the wallpaper that was active before the crash loop.
 fn last_wallpaper_name() -> String {
-    let Ok(raw) = std::fs::read_to_string(state_dir().join("active-wallpaper.json")) else {
+    let Ok(raw) = std::fs::read_to_string(iris_core::state_dir().join("active-wallpaper.json")) else {
         return "unknown".to_owned();
     };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
@@ -413,7 +405,7 @@ fn last_wallpaper_name() -> String {
 /// Put the Windows desktop wallpaper back to the file saved before Furis
 /// changed it.
 fn restore_original_wallpaper() -> bool {
-    let Ok(raw) = std::fs::read_to_string(state_dir().join("original-wallpaper.txt")) else {
+    let Ok(raw) = std::fs::read_to_string(iris_core::state_dir().join("original-wallpaper.txt")) else {
         return false;
     };
     let path = raw.trim();

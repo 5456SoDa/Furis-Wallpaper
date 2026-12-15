@@ -2212,24 +2212,8 @@ mod tests {
     }
 }
 
-/// Windows copies of the saved-wallpaper state file (the Linux desktop_bg
-/// module, with its GNOME helpers, is not compiled on Windows).
-fn state_dir() -> PathBuf {
-    if let Some(path) = std::env::var_os("XDG_STATE_HOME").filter(|p| !p.is_empty()) {
-        return PathBuf::from(path).join("iris");
-    }
-    if let Some(path) = std::env::var_os("LOCALAPPDATA").filter(|p| !p.is_empty()) {
-        return PathBuf::from(path).join("iris").join("state");
-    }
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    home.join(".local").join("state").join("iris")
-}
-
 fn save_active(config: &WallpaperConfig) -> Result<(), Error> {
-    let path = state_dir().join("active-wallpaper.json");
+    let path = iris_core::state_dir().join("active-wallpaper.json");
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| Error::Io(err.to_string()))?;
     }
@@ -2255,7 +2239,7 @@ fn write_state_atomically(path: &std::path::Path, bytes: &[u8]) {
 }
 
 fn load_active() -> Option<WallpaperConfig> {
-    let path = state_dir().join("active-wallpaper.json");
+    let path = iris_core::state_dir().join("active-wallpaper.json");
     let bytes = std::fs::read(&path).ok()?;
     let config: WallpaperConfig = serde_json::from_slice(&bytes).ok()?;
     config.validate().ok()?;
@@ -2263,7 +2247,7 @@ fn load_active() -> Option<WallpaperConfig> {
 }
 
 fn forget_active() {
-    let path = state_dir().join("active-wallpaper.json");
+    let path = iris_core::state_dir().join("active-wallpaper.json");
     if path.is_file() {
         let _ = std::fs::remove_file(&path);
     }
@@ -2273,7 +2257,7 @@ fn forget_active() {
 // WorkerW covers it while a wallpaper plays. Stop and uninstall put it
 // back, so the desktop never ends up blank after Lumora leaves.
 fn original_wallpaper_path() -> PathBuf {
-    state_dir().join("original-wallpaper.txt")
+    iris_core::state_dir().join("original-wallpaper.txt")
 }
 
 /// Save the current Windows desktop picture once. An empty value (solid
