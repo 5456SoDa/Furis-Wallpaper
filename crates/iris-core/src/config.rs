@@ -177,8 +177,11 @@ fn uid_from_status(text: &str) -> Option<u32> {
     None
 }
 
+/// Real user id of this process, read from `/proc/self/status`.
+///
+/// Returns `None` when `/proc` is unavailable or the line is malformed.
 #[cfg(not(windows))]
-fn current_uid() -> Option<u32> {
+pub fn current_uid() -> Option<u32> {
     let text = std::fs::read_to_string("/proc/self/status").ok()?;
     uid_from_status(&text)
 }

@@ -321,14 +321,44 @@ fn parent_needs_restrict(socket_path: &std::path::Path) -> bool {
         })
 }
 
+/// Create a per-user socket directory owned by this user and readable only by them.
+///
+/// Refuses symlinks and directories owned by another user, so a pre-created
+/// `/tmp/iris-<uid>` cannot redirect or hijack the socket.
+fn restrict_socket_dir(parent: &std::path::Path) -> Result<(), Error> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(parent)
+        .map_err(|err| Error::Io(err.to_string()))?;
+    let meta = std::fs::symlink_metadata(parent).map_err(|err| Error::Io(err.to_string()))?;
+    if !meta.file_type().is_dir() {
+        return Err(Error::Io(format!(
+            "{} is not a directory",
+            parent.display()
+        )));
+    }
+    if iris_core::config::current_uid().is_some_and(|uid| meta.uid() != uid) {
+        return Err(Error::Io(format!(
+            "{} is owned by another user",
+            parent.display()
+        )));
+    }
+    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+        .map_err(|err| Error::Io(format!("restrict {}: {err}", parent.display())))
+}
+
 fn bind_listener(path: &std::path::Path) -> Result<UnixListener, Error> {
     use std::os::unix::fs::PermissionsExt;
 
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|err| Error::Io(err.to_string()))?;
             if parent_needs_restrict(path) {
-                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+                restrict_socket_dir(parent)?;
+            } else {
+                std::fs::create_dir_all(parent).map_err(|err| Error::Io(err.to_string()))?;
             }
         }
     }
