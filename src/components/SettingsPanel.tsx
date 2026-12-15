@@ -64,8 +64,6 @@ const FPS_PRESETS = [
   { labelKey: "settings.uncapped", value: "" },
   { label: "30", value: "30" },
   { label: "60", value: "60" },
-  { label: "120", value: "120" },
-  { label: "144", value: "144" },
 ];
 
 const BATTERY_PRESETS = [
@@ -632,7 +630,7 @@ export function SettingsPanel({
               />
               {FPS_PRESETS.map((preset) => (
                 <button
-                  key={preset.label}
+                  key={preset.value}
                   type="button"
                   onClick={() => patch({ fpsCap: preset.value })}
                   className={`h-8 rounded-[var(--radius-sm)] border px-2.5 tabular-nums text-xs font-medium transition-colors ${
@@ -641,10 +639,11 @@ export function SettingsPanel({
                       : "border-border bg-surface-1/70 text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  {preset.label}
+                  {"labelKey" in preset && preset.labelKey ? t(settings.language, preset.labelKey as never) : preset.label}
                 </button>
               ))}
             </div>
+            <p className="mt-1 text-[11px] text-muted-foreground">{t(settings.language, "settings.fpsCapHint")}</p>
           </div>
 
           <div>

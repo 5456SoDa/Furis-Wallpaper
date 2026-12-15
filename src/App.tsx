@@ -33,6 +33,7 @@ import { useWallpaper } from "./hooks/useWallpaper";
 import { TitleBar } from "./components/TitleBar";
 import { useDaemonStore, useSettingsStore, useToastStore, useUiStore } from "./store";
 import { t } from "./i18n";
+import { parseOptionalFps } from "./fps";
 import {
   GLASS_PRESETS,
   isHexColour,
@@ -61,16 +62,6 @@ import {
 } from "./types";
 
 const PAGE_SHORTCUTS: PageId[] = ["library", "displays", "playlist", "import", "settings"];
-
-function parseOptionalFps(value: string, label: string, lang: Parameters<typeof t>[0] = "en"): number | null {
-  const trimmed = value.trim();
-  if (trimmed === "") return null;
-  const parsed = Number(trimmed);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1000) {
-    throw new Error(t(lang, "app.fpsError", { label }));
-  }
-  return parsed;
-}
 
 // A still image or a scene does not read the mute flag. Only a video or a GIF
 // page carries its own volume, so only those need a reload to change it.
@@ -393,13 +384,13 @@ function App() {
     ): WallpaperConfig | null => {
       const source = sourceFor(item.kind, item.path);
       if (!source) return null;
-      let fps: number | null;
-      let battery: number | null;
-      try {
-        fps = parseOptionalFps(active.fpsCap, t(active.language, "app.fpsLabel"), active.language);
-        battery = parseOptionalFps(active.batteryFps, t(active.language, "app.batteryLabel"), active.language);
-      } catch {
-        return null;
+      const fps = parseOptionalFps(active.fpsCap);
+      if (!fps.ok) {
+        throw new Error(t(active.language, "app.fpsError", { label: t(active.language, "app.fpsLabel") }));
+      }
+      const battery = parseOptionalFps(active.batteryFps);
+      if (!battery.ok) {
+        throw new Error(t(active.language, "app.fpsError", { label: t(active.language, "app.batteryLabel") }));
       }
       return {
         id: `local:${item.path}`,
@@ -408,12 +399,12 @@ function App() {
         playback: { rate: active.rate, looping: active.looping, muted: active.muted },
         audio_reactive: active.audioReactive,
         volume: active.volume,
-        fps_cap: fps,
+        fps_cap: fps.value,
         scale: active.scale,
         pause_on_fullscreen: active.pauseOnFullscreen,
         pause_on_game: active.pauseOnGame,
         react_to_mouse: active.reactToMouse,
-        battery_fps: battery,
+        battery_fps: battery.value,
         render_scale: active.renderScale,
         battery_static: active.batteryStatic,
         gpu_preference: active.gpuPreference,
@@ -428,7 +419,13 @@ function App() {
       target: MonitorTarget = scopeRef.current,
       active: ManagerSettings = settingsRef.current,
     ) => {
-      const config = buildConfig(item, target, active);
+      let config: WallpaperConfig | null;
+      try {
+        config = buildConfig(item, target, active);
+      } catch (err) {
+        toasts.push("error", errorText(err));
+        return;
+      }
       if (!config) {
         toasts.push("error", t(settingsRef.current.language, "app.unsupported"), t(settingsRef.current.language, "app.unsupportedHint"));
         return;
@@ -493,9 +490,15 @@ function App() {
       5,
       settings.playlistSeconds || settings.playlistMinutes * 60,
     );
-    const items = settings.playlist
-      .map((item) => buildConfig(item, scope, settings))
-      .filter((item): item is WallpaperConfig => item !== null);
+    const items: WallpaperConfig[] = [];
+    for (const item of settings.playlist) {
+      try {
+        const config = buildConfig(item, scope, settings);
+        if (config) items.push(config);
+      } catch {
+        // Skip items whose saved FPS values are invalid.
+      }
+    }
     let cancelled = false;
     void setPlaylist(scope, items, intervalSec, settings.shufflePlaylist, settings.playlistEnabled)
       .then((status: PlaylistStatus) => {
