@@ -289,17 +289,23 @@ export function PlaylistPanel({
                           {displayTitle}
                         </p>
                         {isPlaying ? (
-                          <Badge tone="success" dot className="shrink-0">
+                          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-success/30 bg-surface-1 px-2 py-0.5 text-[11.5px] font-medium leading-[1.3] text-success">
+                            <span
+                              aria-hidden="true"
+                              className="size-1.5 shrink-0 rounded-full bg-current"
+                            />
                             {t(language, "playlist.active")}
-                          </Badge>
+                          </span>
                         ) : null}
                         {isPlaying && countdownSeconds !== null ? (
-                          <Badge
-                            tone={settings.playlistEnabled ? "accent" : "neutral"}
-                            className="shrink-0 font-mono tabular-nums"
-                          >
-                            {formatCountdown(countdownSeconds)}
-                          </Badge>
+                          <span className="inline-flex shrink-0 rounded-full bg-surface-1 p-0.5">
+                            <Badge
+                              tone={settings.playlistEnabled ? "accent" : "neutral"}
+                              className="font-mono tabular-nums"
+                            >
+                              {formatCountdown(countdownSeconds)}
+                            </Badge>
+                          </span>
                         ) : null}
                       </div>
                       <p className="mt-0.5 truncate text-xs text-muted-foreground" title={item.path}>

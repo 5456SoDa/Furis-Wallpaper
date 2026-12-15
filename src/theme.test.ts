@@ -30,4 +30,8 @@ describe.each([["light", lightMatch[1]!], ["dark", darkMatch[1]!]] as const)("%s
     expect(contrastRatio(token(tokens, "primary-foreground"), token(tokens, "primary"))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(token(tokens, "destructive"), token(tokens, "surface-1"))).toBeGreaterThanOrEqual(4.5);
   });
+  test("status chips read at 4.5:1 on surface-1 and surface-3", () => {
+    expect(contrastRatio(token(tokens, "success"), token(tokens, "surface-1"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(token(tokens, "foreground"), token(tokens, "surface-3"))).toBeGreaterThanOrEqual(4.5);
+  });
 });
