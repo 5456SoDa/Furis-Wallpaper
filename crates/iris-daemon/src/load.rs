@@ -727,27 +727,52 @@ mod tests {
     }
 
     #[test]
-    fn huge_header_png_is_rejected_before_allocating() {
-        // PNG signature + IHDR chunk claiming 60000x60000.
+    fn oversized_png_header_is_rejected_by_engine_limits() {
+        let limits = engine_limits();
+        assert_eq!(limits.max_alloc, Some(MAX_FILE_BYTES));
+        assert_eq!(limits.max_image_width, Some(MAX_DIMENSION));
+        assert_eq!(limits.max_image_height, Some(MAX_DIMENSION));
+
+        // Header-only PNG whose IHDR claims 20000x1 RGBA8: within the default
+        // 512 MiB allocation cap, but above the engine's 16384 px dimension cap.
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for &byte in bytes {
+                crc ^= u32::from(byte);
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 {
+                        (crc >> 1) ^ 0xedb8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+            !crc
+        }
         let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
         let mut chunk = |kind: &[u8; 4], data: &[u8]| {
             png.extend_from_slice(&(data.len() as u32).to_be_bytes());
             png.extend_from_slice(kind);
             png.extend_from_slice(data);
-            png.extend_from_slice(&[0, 0, 0, 0]); // CRC not checked before limits
+            let mut crc_input = kind.to_vec();
+            crc_input.extend_from_slice(data);
+            png.extend_from_slice(&crc32(&crc_input).to_be_bytes());
         };
         let mut ihdr = Vec::new();
-        ihdr.extend_from_slice(&60_000u32.to_be_bytes());
-        ihdr.extend_from_slice(&60_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&20_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&1u32.to_be_bytes());
         ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
         chunk(b"IHDR", &ihdr);
-        assert!(decode_memory(&png).is_err());
+        let err = decode_memory(&png).expect_err("decode_memory must reject width 20000");
+        let text = err.to_string();
+        assert!(text.contains("exceeds limit"), "unexpected error: {text}");
 
-        let dir = std::env::temp_dir().join(format!("iris-load-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = scratch("oversized-png");
         let path = dir.join("bomb.png");
         std::fs::write(&path, &png).expect("write");
-        assert!(load_image_file(&path).is_err());
+        let err = load_image_file(&path).expect_err("load_image_file must reject width 20000");
+        let text = err.to_string();
+        assert!(text.contains("exceeds limit"), "unexpected error: {text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
