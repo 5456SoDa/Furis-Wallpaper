@@ -151,6 +151,10 @@ bun test
 Do not pass `--edition` to `cargo fmt`. The workspace already sets it, and a
 second `--edition` makes rustfmt exit with "given more than once".
 
+`cargo test -p furis --lib` and `cargo check --workspace` embed the frontend
+through `tauri::generate_context!`, which requires `dist/` to exist. On a fresh
+clone run `bun run build` first; CI does the same before running the tests.
+
 `cargo check --workspace` includes `src-tauri`. On Linux that links WebKitGTK.
 On the Windows GNU target it links WebView2 bindings instead.
 

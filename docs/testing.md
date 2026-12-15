@@ -23,6 +23,10 @@ bun test
 `cargo fmt` must not be given `--edition`. The workspace edition is already
 set, and a second copy makes rustfmt fail.
 
+`cargo test -p furis --lib` and `cargo check --workspace` embed the frontend
+through `tauri::generate_context!`, so `dist/` must exist. On a fresh clone run
+`bun run build` first; CI builds the frontend before the test steps.
+
 A Windows check that exits because a crate is not cached should be repeated
 once without `--offline`.
 
