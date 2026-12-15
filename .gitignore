@@ -32,3 +32,6 @@ dist-ssr
 *.sln
 *.sw?
 
+# Local test installers and agent workspace data (never committed).
+/dist-test/
+/.workbuddy-ai/
