@@ -303,13 +303,22 @@ pub(crate) fn serve(config: iris_core::DaemonConfig) -> Result<(), Error> {
     run_result.map_err(|err| Error::Loop(err.to_string()))
 }
 
+fn parent_needs_restrict(socket_path: &std::path::Path) -> bool {
+    socket_path
+        .parent()
+        .and_then(|p| p.file_name())
+        .is_some_and(|name| name == "iris")
+}
+
 fn bind_listener(path: &std::path::Path) -> Result<UnixListener, Error> {
     use std::os::unix::fs::PermissionsExt;
 
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|err| Error::Io(err.to_string()))?;
-            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            if parent_needs_restrict(path) {
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            }
         }
     }
     let listener = match UnixListener::bind(path) {
@@ -2363,6 +2372,17 @@ mod tests {
 
     use super::frame_delta;
     use crate::run_with;
+
+    #[test]
+    fn only_an_iris_directory_is_tightened() {
+        use super::parent_needs_restrict;
+        use std::path::Path;
+        assert!(parent_needs_restrict(Path::new(
+            "/run/user/1000/iris/iris.sock"
+        )));
+        assert!(parent_needs_restrict(Path::new("/tmp/iris-1000/iris.sock")));
+        assert!(!parent_needs_restrict(Path::new("/tmp/iris-1000.sock")));
+    }
 
     #[test]
     fn frame_delta_uses_one_second_and_falls_back_after() {

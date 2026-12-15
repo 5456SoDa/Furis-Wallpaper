@@ -29,7 +29,7 @@ impl IpcEndpoint {
     /// Endpoint used when the daemon config does not override it.
     ///
     /// On Unix this is `$XDG_RUNTIME_DIR/iris/iris.sock` when that variable is
-    /// set, otherwise `/tmp/iris-$UID.sock`. On Windows it is the named pipe
+    /// set, otherwise `/tmp/iris-$UID/iris.sock`. On Windows it is the named pipe
     /// `\\.\pipe\iris-ipc-{username}`.
     pub fn local_default() -> Self {
         #[cfg(windows)]
@@ -151,8 +151,14 @@ fn default_unix_socket() -> PathBuf {
             return runtime.join("iris").join("iris.sock");
         }
     }
-    let uid = current_uid().unwrap_or(0);
-    PathBuf::from(format!("/tmp/iris-{uid}.sock"))
+    fallback_socket_path(current_uid().unwrap_or(0))
+}
+
+#[cfg(not(windows))]
+fn fallback_socket_path(uid: u32) -> PathBuf {
+    std::env::temp_dir()
+        .join(format!("iris-{uid}"))
+        .join("iris.sock")
 }
 
 /// Real user id from a `/proc/self/status` document.
@@ -209,6 +215,18 @@ mod tests {
         let text = "Name:\tiris\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\n";
         assert_eq!(uid_from_status(text), Some(1000));
         assert_eq!(uid_from_status("Name:\tnone\n"), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn fallback_socket_lives_in_a_private_dir() {
+        use std::ffi::OsStr;
+        let path = fallback_socket_path(1000);
+        assert_eq!(path, PathBuf::from("/tmp/iris-1000/iris.sock"));
+        assert_eq!(
+            path.parent().and_then(|p| p.file_name()),
+            Some(OsStr::new("iris-1000"))
+        );
     }
 
     #[test]
