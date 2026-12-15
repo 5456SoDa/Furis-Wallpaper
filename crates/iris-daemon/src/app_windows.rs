@@ -14,9 +14,9 @@ use iris_backend_windows::{
 };
 use iris_core::ipc::IpcErrorBody;
 use iris_core::{
-    playlist_next_index, read_payload, write_bytes, FrameDecoder, IpcCall, IpcEndpoint, IpcRequest,
-    IpcResponse, MonitorInfo, MonitorTarget, PlaylistStatus, RequestId, ResponseBody, RunState,
-    ScaleMode, WallpaperConfig, WallpaperSource, WallpaperStatus, PROTOCOL_VERSION,
+    read_payload, write_bytes, FrameDecoder, IpcCall, IpcEndpoint, IpcRequest, IpcResponse,
+    MonitorInfo, MonitorTarget, PlaylistStatus, RequestId, ResponseBody, RunState, ScaleMode,
+    WallpaperConfig, WallpaperSource, WallpaperStatus, PROTOCOL_VERSION,
 };
 use iris_pkg::DecodedTexture;
 use iris_render::{
@@ -29,6 +29,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::error::Error;
 use crate::load::{load_source, prepare_scene};
+use crate::playlist::PlaylistState;
 
 struct Slot {
     surface: WallpaperSurface,
@@ -159,15 +160,6 @@ struct App {
     mouse_last: Option<((i32, i32), [bool; 3])>,
     /// Last EcoQoS request, so the loop only calls Windows on a change.
     eco_qos: Option<bool>,
-}
-
-struct PlaylistState {
-    items: Vec<WallpaperConfig>,
-    interval_secs: u64,
-    shuffle: bool,
-    enabled: bool,
-    current: Option<usize>,
-    next_due: Option<Instant>,
 }
 
 /// A saved wallpaper that is tried again until the desktop can show it.
@@ -793,25 +785,10 @@ impl App {
     }
 
     fn playlist_status(&self) -> PlaylistStatus {
-        match &self.playlist {
-            None => PlaylistStatus::empty(),
-            Some(state) => PlaylistStatus {
-                enabled: state.enabled && !state.items.is_empty(),
-                count: state.items.len(),
-                current_index: state.current,
-                current_id: state
-                    .current
-                    .and_then(|index| state.items.get(index))
-                    .map(|config| config.id.clone()),
-                next_in_secs: match (state.enabled, state.next_due) {
-                    (true, Some(due)) => {
-                        Some(due.saturating_duration_since(Instant::now()).as_secs())
-                    }
-                    _ => None,
-                },
-                interval_secs: state.interval_secs,
-            },
-        }
+        self.playlist
+            .as_ref()
+            .map(|s| s.status(Instant::now()))
+            .unwrap_or_else(PlaylistStatus::empty)
     }
 
     fn set_playlist(
@@ -821,24 +798,15 @@ impl App {
         shuffle: bool,
         enabled: bool,
     ) -> Result<ResponseBody, Error> {
-        let current = self
-            .playlist
-            .as_ref()
-            .and_then(|state| state.current)
-            .filter(|index| *index < items.len());
-        let next_due = if enabled && !items.is_empty() {
-            Some(Instant::now() + Duration::from_secs(interval_secs.max(1)))
-        } else {
-            None
-        };
-        self.playlist = Some(PlaylistState {
+        let previous = self.playlist.as_ref().and_then(|state| state.current);
+        self.playlist = Some(PlaylistState::new(
             items,
             interval_secs,
             shuffle,
             enabled,
-            current,
-            next_due,
-        });
+            previous,
+            Instant::now(),
+        ));
         Ok(ResponseBody::Playlist(self.playlist_status()))
     }
 
@@ -846,24 +814,9 @@ impl App {
         let Some(state) = self.playlist.as_mut() else {
             return Ok(ResponseBody::Playlist(PlaylistStatus::empty()));
         };
-        if state.items.is_empty() {
-            return Ok(ResponseBody::Playlist(self.playlist_status()));
-        }
-        let Some(index) = playlist_next_index(
-            state.items.len(),
-            state.current,
-            state.shuffle,
-            playlist_random_pick,
-        ) else {
+        let Some(config) = state.advance(Instant::now(), playlist_random_pick) else {
             return Ok(ResponseBody::Playlist(self.playlist_status()));
         };
-        state.current = Some(index);
-        state.next_due = if state.enabled {
-            Some(Instant::now() + Duration::from_secs(state.interval_secs.max(1)))
-        } else {
-            None
-        };
-        let config = state.items[index].clone();
         if let Err(err) = self.apply(config) {
             tracing::warn!("playlist advance: {err}");
         }
@@ -871,10 +824,11 @@ impl App {
     }
 
     fn playlist_step(&mut self) {
-        let due = matches!(&self.playlist, Some(state)
-            if state.enabled
-                && state.next_due.is_some_and(|due| Instant::now() >= due));
-        if due {
+        if self
+            .playlist
+            .as_ref()
+            .is_some_and(|s| s.due(Instant::now()))
+        {
             if let Err(err) = self.advance_playlist() {
                 tracing::warn!("playlist timer: {err}");
             }
@@ -1603,9 +1557,11 @@ impl App {
                 if let Some(value) = volume {
                     slot.config.volume = value;
                 }
+                let gain =
+                    crate::policy::effective_gain(slot.config.playback.muted, slot.config.volume);
                 if let Asset::Video(video) = &mut slot.asset {
                     if let Some(player) = &video.player {
-                        player.set_volume(slot.config.volume);
+                        player.set_volume(gain);
                     }
                 }
             }

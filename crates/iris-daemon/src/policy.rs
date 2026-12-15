@@ -75,6 +75,15 @@ pub(crate) fn effective_fps(config: &WallpaperConfig, on_battery: bool) -> Optio
     }
 }
 
+/// Linear gain actually sent to an audio source: muted always means silence.
+pub(crate) fn effective_gain(muted: bool, volume: f32) -> f32 {
+    if muted {
+        0.0
+    } else {
+        volume.clamp(0.0, 1.0)
+    }
+}
+
 /// Smaller of two optional caps. `None` means "no cap".
 pub(crate) fn min_cap(a: Option<u32>, b: Option<u32>) -> Option<u32> {
     match (a, b) {
@@ -245,5 +254,12 @@ mod tests {
         assert!(want_pause(false, false, &wallpaper, false, true, false));
         assert!(want_pause(false, false, &wallpaper, false, false, true));
         assert!(!want_pause(false, false, &wallpaper, false, false, false));
+    }
+
+    #[test]
+    fn muted_wallpapers_get_zero_gain() {
+        assert_eq!(effective_gain(true, 0.8), 0.0);
+        assert_eq!(effective_gain(false, 0.8), 0.8);
+        assert_eq!(effective_gain(false, 1.5), 1.0);
     }
 }

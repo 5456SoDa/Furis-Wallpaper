@@ -16,6 +16,7 @@ mod desktop_bg;
 mod error;
 mod load;
 mod loader;
+mod playlist;
 mod policy;
 
 pub use error::Error;

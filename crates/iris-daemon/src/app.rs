@@ -139,6 +139,9 @@ struct App {
     webs: HashMap<u32, crate::loader::WebSlot>,
     web_broadcast: Option<WallpaperConfig>,
     web_timer: bool,
+    /// Daemon-owned rotation list. The timer ticks here, so rotation keeps
+    /// working when the manager window is closed.
+    playlist: Option<crate::playlist::PlaylistState>,
     /// Still image shown through the desktop background when layer-shell is absent.
     desktop: Option<crate::desktop_bg::DesktopBackground>,
     /// The `lumora-daemon` binary sets this. Library tests leave it off.
@@ -255,6 +258,7 @@ pub(crate) fn serve(config: iris_core::DaemonConfig) -> Result<(), Error> {
         webs: HashMap::new(),
         web_broadcast: None,
         web_timer: false,
+        playlist: None,
         desktop: None,
         restore_wallpaper: config.restore_wallpaper,
         restored: false,
@@ -732,11 +736,19 @@ impl App {
             IpcCall::GetTelemetry => Ok(ResponseBody::Telemetry(crate::policy::report(
                 &self.telemetry,
             ))),
-            // Playlist rotation lives in the Windows daemon. Linux keeps the
-            // wire contract: report an empty, disabled list.
-            IpcCall::SetPlaylist { .. } | IpcCall::AdvancePlaylist | IpcCall::GetPlaylist => {
-                Ok(ResponseBody::Playlist(PlaylistStatus::empty()))
-            }
+            IpcCall::SetPlaylist {
+                items,
+                interval_secs,
+                shuffle,
+                enabled,
+            } => self.set_playlist(items, interval_secs, shuffle, enabled),
+            IpcCall::AdvancePlaylist => self.advance_playlist(),
+            IpcCall::GetPlaylist => Ok(ResponseBody::Playlist(self.playlist_status())),
+            IpcCall::SetAudio {
+                target,
+                muted,
+                volume,
+            } => self.set_audio(target.as_ref(), muted, volume),
             _ => Err(Error::Unsupported("unsupported ipc call".to_owned())),
         }
     }
@@ -2125,6 +2137,7 @@ impl App {
     }
 
     fn apply_context(&mut self) {
+        self.playlist_step();
         let fullscreen = self.telemetry.is_fullscreen_app_active();
         let daemon_fullscreen = self.pause_on_fullscreen;
         let daemon_game = self.pause_on_game;
@@ -2164,6 +2177,109 @@ impl App {
             self.kick_if_idle(layer_id);
         }
         self.sync_webs();
+    }
+
+    fn playlist_status(&self) -> PlaylistStatus {
+        self.playlist
+            .as_ref()
+            .map(|state| state.status(Instant::now()))
+            .unwrap_or_else(PlaylistStatus::empty)
+    }
+
+    fn set_playlist(
+        &mut self,
+        items: Vec<WallpaperConfig>,
+        interval_secs: u64,
+        shuffle: bool,
+        enabled: bool,
+    ) -> Result<ResponseBody, Error> {
+        let previous = self.playlist.as_ref().and_then(|state| state.current);
+        self.playlist = Some(crate::playlist::PlaylistState::new(
+            items,
+            interval_secs,
+            shuffle,
+            enabled,
+            previous,
+            Instant::now(),
+        ));
+        Ok(ResponseBody::Playlist(self.playlist_status()))
+    }
+
+    fn advance_playlist(&mut self) -> Result<ResponseBody, Error> {
+        let Some(state) = self.playlist.as_mut() else {
+            return Ok(ResponseBody::Playlist(PlaylistStatus::empty()));
+        };
+        let now = Instant::now();
+        let Some(config) = state.advance(now, playlist_random_pick) else {
+            return Ok(ResponseBody::Playlist(self.playlist_status()));
+        };
+        if let Err(err) = self.apply(config) {
+            tracing::warn!("playlist advance: {err}");
+        }
+        Ok(ResponseBody::Playlist(self.playlist_status()))
+    }
+
+    fn playlist_step(&mut self) {
+        let due = self
+            .playlist
+            .as_ref()
+            .is_some_and(|state| state.due(Instant::now()));
+        if due {
+            if let Err(err) = self.advance_playlist() {
+                tracing::warn!("playlist timer: {err}");
+            }
+        }
+    }
+
+    fn set_audio(
+        &mut self,
+        target: Option<&MonitorTarget>,
+        muted: Option<bool>,
+        volume: Option<f32>,
+    ) -> Result<ResponseBody, Error> {
+        // A video opened with muted=true has no audio stream until it is
+        // re-applied, so unmuting later only takes effect after the
+        // wallpaper is applied again.
+        let apply_to = |config: &mut WallpaperConfig| {
+            if let Some(value) = muted {
+                config.playback.muted = value;
+            }
+            if let Some(value) = volume {
+                config.volume = value;
+            }
+        };
+        let gpu = match target {
+            None => self.slots.keys().copied().collect::<Vec<_>>(),
+            Some(target) => self.matching_slots(target).unwrap_or_default(),
+        };
+        for id in gpu {
+            if let Some(slot) = self.slots.get_mut(&id) {
+                apply_to(&mut slot.config);
+                let gain =
+                    crate::policy::effective_gain(slot.config.playback.muted, slot.config.volume);
+                if let Asset::Video(player) = &slot.asset {
+                    player.set_volume(gain);
+                }
+            }
+        }
+        if let Some(shared) = &mut self.broadcast {
+            apply_to(&mut shared.config);
+        }
+        if matches!(target, None | Some(MonitorTarget::All)) {
+            if let Some(config) = &mut self.web_broadcast {
+                apply_to(config);
+            }
+        }
+        let web = match target {
+            None => self.webs.keys().copied().collect::<Vec<_>>(),
+            Some(target) => self.web_ids(target).unwrap_or_default(),
+        };
+        for id in web {
+            if let Some(slot) = self.webs.get_mut(&id) {
+                apply_to(&mut slot.config);
+            }
+        }
+        Ok(ResponseBody::Ack)
     }
 
     fn sync_webs(&mut self) {
@@ -2250,6 +2366,17 @@ impl App {
     fn drop_client(&mut self, id: u64) {
         self.clients.remove(&id);
     }
+}
+
+fn playlist_random_pick(length: usize) -> usize {
+    if length == 0 {
+        return 0;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|span| span.as_nanos() as u64)
+        .unwrap_or(0);
+    ((nanos ^ u64::from(std::process::id())) % length as u64) as usize
 }
 
 fn read_step(stream: &mut UnixStream, buf: &mut [u8]) -> ReadStep {
