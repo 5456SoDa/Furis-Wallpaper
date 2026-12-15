@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 arc-swap = "1"
 bytemuck.workspace = true
-glam = "0.29"
+glam = "0.34"
 iris-core = { path = "../iris-core" }
 iris-pkg = { path = "../iris-pkg" }
 iris-render = { path = "../iris-render" }
@@ -20,4 +20,4 @@ tracing.workspace = true
 wgpu.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
-cpal = "0.15"
+cpal = "0.18"

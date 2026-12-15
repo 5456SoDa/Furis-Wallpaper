@@ -33,12 +33,12 @@ serde_json = { workspace = true }
 tokio = { version = "1", features = ["net", "io-util", "sync", "process", "time", "rt", "macros"] }
 iris-core = { path = "../crates/iris-core" }
 iris-backend-windows = { path = "../crates/iris-backend-windows" }
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
 iris-pkg = { path = "../crates/iris-pkg" }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 image = { workspace = true }
-reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 window-vibrancy = "0.8"
