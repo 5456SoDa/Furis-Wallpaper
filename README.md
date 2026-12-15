@@ -31,14 +31,14 @@ Furis is a local live wallpaper engine for Windows 11 and Linux that renders vid
 | --- | --- |
 | **Library**<br/>![Library view](docs/images/studio.png)<br/>Browse local folders, packages, scenes, video, GIFs, and stills. | **Displays & telemetry**<br/>![Displays and telemetry view](docs/images/displays.png)<br/>Monitor layout, live CPU/memory, and per-display controls. |
 | **Playlist & rotation**<br/>![Playlist view](docs/images/playlist.png)<br/>Rotate wallpapers on a timer with optional shuffle. | **Settings**<br/>![Settings view](docs/images/settings.png)<br/>Playback defaults, FPS caps, power policy, and GNOME integration. |
-| **Import from URL**<br/>![Import from URL view](docs/images/import-url.png)<br/>Fetch direct HTTPS images and videos into `Pictures/Furis/Imports`. | **Note**<br/>These screenshots were captured from an earlier UI revision. Fresh captures will replace them in a later update. |
+| **Import from URL**<br/>![Import from URL view](docs/images/import-url.png)<br/>Fetch direct HTTPS images and videos into `Pictures/Furis/Imports`. | **Note**<br/>Captured from the 0.4.0 build in dark theme at 1280×800. |
 
 ## 🚀 Download
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| Windows 10 / 11 (x64) | `Furis_0.3.1_x64-setup.exe` | NSIS installer. Installs `furis.exe` and `furis-daemon.exe`, adds a Start menu entry and an uninstaller. |
-| Linux (x64) | `Furis_0.3.1_amd64.deb` | Debian package. Raw `furis` and `furis-daemon` binaries are also attached to the release. |
+| Windows 10 / 11 (x64) | `Furis_0.4.0_x64-setup.exe` | NSIS installer. Installs `furis.exe` and `furis-daemon.exe`, adds a Start menu entry and an uninstaller. |
+| Linux (x64) | `Furis_0.4.0_amd64.deb` | Debian package. Raw `furis` and `furis-daemon` binaries are also attached to the release. |
 
 Windows builds are not code-signed yet, so SmartScreen may warn on first run. Choose **More info → Run anyway**. Release assets include `SHA256SUMS.txt`; verify downloads before running them. Linux builds are experimental outside wlroots and GNOME Wayland — see [docs/platforms.md](docs/platforms.md) and [Guide.md](Guide.md).
 
@@ -143,7 +143,7 @@ bun test
 - [ ] Auto-update
 - [ ] Workshop catalog signing and uninstall flow
 - [ ] Linux lock / suspend probe
-- [ ] Fresh screenshots from the current UI
+- [x] Fresh screenshots from the current UI (0.4.0)
 
 ## 📚 Documentation
 
@@ -171,7 +171,7 @@ Furis is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE]
 ## 🇹🇭 ภาษาไทย
 
 Furis คือโปรแกรมวอลเปเปอร์มีชีวิตแบบโลคอลสำหรับ Windows 11 และ Linux รองรับวิดีโอ, GIF, เว็บอินเทอร์แอกทีฟ, ฉาก 2D/อนุภาค, ไฟล์ `.pkg` ของ Wallpaper Engine และภาพนิ่ง โดยแยกเอนจินเรนเดอร์ (`furis-daemon`) กับตัวจัดการ Tauri (`furis`) ออกจากกัน
-ดาวน์โหลดตัวติดตั้งได้ที่ [Releases](https://github.com/5456SoDa/Furis-Wallpaper/releases/latest) (`Furis_0.3.1_x64-setup.exe` สำหรับ Windows และ `Furis_0.3.1_amd64.deb` สำหรับ Linux)
+ดาวน์โหลดตัวติดตั้งได้ที่ [Releases](https://github.com/5456SoDa/Furis-Wallpaper/releases/latest) (`Furis_0.4.0_x64-setup.exe` สำหรับ Windows และ `Furis_0.4.0_amd64.deb` สำหรับ Linux)
 ฟีเจอร์เด่น: อินเทอร์เฟซสองภาษา EN/TH, จำกัด FPS และประหยัดพลังงาน, หยุดอัตโนมัติเมื่อเล่นเกม/เต็มจอ, เพลย์ลิสต์หมุนอัตโนมัติ, นำเข้าจาก URL แบบ HTTPS เท่านั้น และ Safe Mode ที่จำสถานะข้ามการรีสตาร์ต
 วิธี build จากซอร์ส: ติดตั้ง Rust 1.85+, Bun และไลบรารีของระบบ แล้วรัน `bun install`, `bun run sidecar`, `bun run tauri dev` (รายละเอียดใน [docs/building.md](docs/building.md))
 คู่มือใช้งานบน Linux และ GNOME Wayland อยู่ใน [Guide.md](Guide.md)

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { defaultSettings, sanitizeSettings } from "./settings";
+import { defaultAccentHex, defaultSettings, finishFor, finishPatch, sanitizeSettings } from "./settings";
 
 describe("sanitizeSettings", () => {
   test("valid values pass through", () => {
@@ -81,4 +81,20 @@ describe("sanitizeSettings", () => {
     expect(next.rate).toBe(defaultSettings.rate);
     expect(next.renderScale).toBe(defaultSettings.renderScale);
   });
+});
+
+describe("window finish", () => {
+  test("window finish maps to acrylic and opacity", () => {
+    expect(finishFor({ acrylic: false, glassOpacity: 0.8 })).toBe("solid");
+    expect(finishFor({ acrylic: true, glassOpacity: 0.62 })).toBe("frosted");
+    expect(finishFor({ acrylic: true, glassOpacity: 0.85 })).toBe("acrylic");
+    expect(finishPatch("solid")).toEqual({ acrylic: false, glassOpacity: 0.8 });
+    expect(finishPatch("frosted")).toEqual({ acrylic: true, glassOpacity: 0.62 });
+    expect(finishPatch("acrylic")).toEqual({ acrylic: true, glassOpacity: 0.85 });
+  });
+});
+
+test("default accent matches the Furis preset per theme", () => {
+  expect(defaultAccentHex(true)).toBe("#8C90FF");
+  expect(defaultAccentHex(false)).toBe("#5558E0");
 });

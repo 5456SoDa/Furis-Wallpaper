@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { LayoutGrid, List, Play, Plus, Star } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -12,17 +12,22 @@ import {
   listLibrary,
 } from "../api";
 import type { LibraryViewMode, SavedWallpaper } from "../settings";
-import { t, type Language } from "../i18n";
+import { t, type Language, type TranslationKey } from "../i18n";
 import type { Inspection, LibraryEntry, WallpaperStatus } from "../types";
 import { isPlayableKind, kindLabel, wallpaperDisplayTitle } from "../types";
 import {
+  IconAlert,
   IconCheck,
+  IconChevronDown,
   IconChevronRight,
   IconClose,
   IconFolder,
   IconFolderUp,
   IconKind,
+  IconLibrary,
+  IconList,
   IconPlay,
+  IconPlus,
   IconRefresh,
   IconSearch,
   IconSlideshow,
@@ -33,6 +38,8 @@ import {
   Button,
   EmptyState,
   ErrorBanner,
+  IconButton,
+  Kbd,
   SegmentedControl,
 } from "./ui/Primitives";
 import { WorkshopView } from "./WorkshopView";
@@ -62,14 +69,25 @@ interface LibraryViewProps {
 type KindFilter = "all" | "package" | "scene" | "video" | "image" | "favorites";
 type SortMode = "folders" | "name" | "kind";
 
-const FILTER_ORDER: { value: KindFilter; labelKey: string }[] = [
+const FILTER_ORDER: { value: KindFilter; labelKey: TranslationKey }[] = [
   { value: "all", labelKey: "lib.filterAll" },
-  { value: "package", labelKey: "lib.filterPackages" },
-  { value: "scene", labelKey: "lib.filterScenes" },
   { value: "video", labelKey: "lib.filterVideos" },
   { value: "image", labelKey: "lib.filterImages" },
+  { value: "scene", labelKey: "lib.filterScenes" },
+  { value: "package", labelKey: "lib.filterPackages" },
   { value: "favorites", labelKey: "lib.filterFavorites" },
 ];
+
+const GRID_GAP = 16;
+const GRID_MIN_CARD = 236;
+const LIST_ROW_HEIGHT = 56;
+
+const KIND_WORDS: Record<string, string> = {
+  video: "Video",
+  image: "Image",
+  package: "Package",
+  scene: "Scene",
+};
 
 function buildBreadcrumbs(path: string): { label: string; path: string }[] {
   if (!path) return [];
@@ -95,6 +113,85 @@ function buildBreadcrumbs(path: string): { label: string; path: string }[] {
   return crumbs.slice(-4);
 }
 
+function folderItemCount(meta: string): number | null {
+  const match = meta.trim().match(/^(\d+)\b/);
+  if (!match) return null;
+  const value = Number.parseInt(match[1]!, 10);
+  return Number.isFinite(value) ? value : null;
+}
+
+function mediaExtension(entry: LibraryEntry): string {
+  const match =
+    entry.path.match(/\.([a-z0-9]{2,5})$/i) ?? entry.name.match(/\.([a-z0-9]{2,5})$/i);
+  return match ? match[1]!.toUpperCase() : "";
+}
+
+/**
+ * Card meta line. The backend sends `0:32 · 90 MB` for videos and
+ * `Image · 2 MB` for images; resolution is not known here, so we show the
+ * format from the file extension plus the honest duration/size parts only.
+ */
+function cardMeta(entry: LibraryEntry, language: Language): string {
+  const kindWord = KIND_WORDS[entry.kind];
+  const localizedKind = kindLabel(entry.kind, language);
+  const parts = entry.meta
+    .split("·")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => (part === kindWord ? localizedKind : part));
+  if (entry.kind === "video" || entry.kind === "image") {
+    const ext = mediaExtension(entry);
+    const rest = parts.filter((part) => part !== localizedKind && part !== kindWord);
+    const combined = [ext, ...rest].filter(Boolean);
+    return combined.length > 0 ? combined.join(" · ") : localizedKind;
+  }
+  return parts.length > 0 ? parts.join(" · ") : localizedKind;
+}
+
+function isMonoMeta(entry: LibraryEntry): boolean {
+  return entry.kind === "video" || entry.kind === "image";
+}
+
+function RowAction({
+  label,
+  title,
+  primary = false,
+  active = false,
+  pressed,
+  disabled = false,
+  onClick,
+  children,
+}: {
+  label: string;
+  title?: string;
+  primary?: boolean;
+  active?: boolean;
+  pressed?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={pressed}
+      title={title ?? label}
+      disabled={disabled}
+      onClick={onClick}
+      className={`inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] disabled:opacity-45 ${
+        primary
+          ? "bg-primary text-primary-foreground hover:bg-primary-hover"
+          : active
+            ? "text-warning hover:bg-surface-2"
+            : "text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
 /**
  * One still frame from a video file.
  *
@@ -116,41 +213,34 @@ function VideoThumb({ path, name, language }: { path: string; name: string; lang
   if (!src || failed) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-muted-foreground">
-        <IconKind kind="video" size={24} />
+        <IconKind kind="video" size={26} />
         <span className="text-xs font-medium">{t(language, "lib.video")}</span>
       </div>
     );
   }
 
   return (
-    <>
-      <video
-        src={`${src}#t=0.5`}
-        aria-label={name}
-        muted
-        playsInline
-        preload="metadata"
-        onLoadedMetadata={(event) => {
-          const video = event.currentTarget;
-          const half = Number.isFinite(video.duration) ? video.duration / 2 : 0.5;
-          const target = Math.min(0.5, half);
-          if (target > 0) {
-            try {
-              video.currentTime = target;
-            } catch {
-              // The first frame is enough when seeking is refused.
-            }
+    <video
+      src={`${src}#t=0.5`}
+      aria-label={name}
+      muted
+      playsInline
+      preload="metadata"
+      onLoadedMetadata={(event) => {
+        const video = event.currentTarget;
+        const half = Number.isFinite(video.duration) ? video.duration / 2 : 0.5;
+        const target = Math.min(0.5, half);
+        if (target > 0) {
+          try {
+            video.currentTime = target;
+          } catch {
+            // The first frame is enough when seeking is refused.
           }
-        }}
-        onError={() => setFailed(true)}
-        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-      />
-      {/* A dark chip keeps the label readable on any frame, bright or dark. */}
-      <span className="pointer-events-none absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-[4px] bg-black/55 px-1.5 py-0.5 text-xs font-medium text-white">
-        <IconPlay size={10} />
-        {t(language, "lib.video")}
-      </span>
-    </>
+        }
+      }}
+      onError={() => setFailed(true)}
+      className="h-full w-full object-cover transition-transform duration-[var(--dur-slow)] ease-[var(--ease-out)] group-hover:scale-[1.03]"
+    />
   );
 }
 
@@ -332,16 +422,26 @@ export function LibraryView({
 
   async function browseFolder() {
     try {
-      const picked = await openFolderDialog({
+      const pickedFolder = await openFolderDialog({
         directory: true,
         multiple: false,
         title: t(language, "lib.chooseFolder"),
         defaultPath: folder || undefined,
       });
-      if (typeof picked !== "string" || !picked) return;
+      if (typeof pickedFolder !== "string" || !pickedFolder) return;
       setFilter("all");
       setEditingPath(false);
-      await openFolder(picked);
+      await openFolder(pickedFolder);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function openDefaultFolder() {
+    try {
+      setFilter("all");
+      const def = await defaultLibraryPath();
+      await openFolder(def);
     } catch (err) {
       setError(errorText(err));
     }
@@ -412,6 +512,15 @@ export function LibraryView({
   const pickedSet = useMemo(() => new Set(picked), [picked]);
   const allImagesPicked = images.length > 0 && images.every((img) => pickedSet.has(img.path));
   const breadcrumbs = useMemo(() => buildBreadcrumbs(folder), [folder]);
+  const filterOptions = useMemo(
+    () =>
+      FILTER_ORDER.map((tab) => ({
+        value: tab.value,
+        label: t(language, tab.labelKey),
+        count: counts[tab.value],
+      })),
+    [counts, language],
+  );
 
   async function selectEntry(entry: LibraryEntry) {
     if (entry.kind === "directory") {
@@ -451,38 +560,52 @@ export function LibraryView({
   // TanStack Virtual: only visible cards mount. Grid uses row virtualization
   // keyed by column count from the container width; list virtualizes rows.
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [gridCols, setGridCols] = useState(3);
+  const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null);
+  const attachScroll = useCallback((node: HTMLDivElement | null) => {
+    scrollRef.current = node;
+    setScrollNode(node);
+  }, []);
+  const [grid, setGrid] = useState({ cols: 3, rowHeight: 180 });
   useEffect(() => {
-    const el = scrollRef.current;
+    const el = scrollNode;
     if (!el) return;
     const measure = () => {
       const w = el.clientWidth;
-      // Card minimum 220px + 14px gap: 3 cols need 688px, 2 cols need 454px.
-      // (Tailwind sm:/lg: breakpoints use viewport width and cut cards at
-      // the right edge once the sidebar narrows the content column.)
-      setGridCols(w >= 700 ? 3 : w >= 470 ? 2 : 1);
+      // Same column count as CSS `repeat(auto-fill, minmax(236px, 1fr))`
+      // with a 16px gap, so virtual rows match the rendered grid.
+      const cols = Math.max(1, Math.floor((w + GRID_GAP) / (GRID_MIN_CARD + GRID_GAP)));
+      const colWidth = Math.max(1, (w - GRID_GAP * (cols - 1)) / cols);
+      const frameHeight = Math.round((colWidth * 10) / 16);
+      const rowHeight = frameHeight + GRID_GAP;
+      setGrid((prev) =>
+        prev.cols === cols && prev.rowHeight === rowHeight ? prev : { cols, rowHeight },
+      );
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [scrollNode]);
   const gridRows = useMemo(
-    () => Math.ceil(visible.length / Math.max(1, gridCols)),
-    [visible.length, gridCols],
+    () => Math.ceil(visible.length / Math.max(1, grid.cols)),
+    [visible.length, grid.cols],
   );
   const gridVirtualizer = useVirtualizer({
     count: gridRows,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 232,
+    estimateSize: () => grid.rowHeight,
     overscan: 2,
   });
   const listVirtualizer = useVirtualizer({
     count: visible.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 52,
+    estimateSize: () => LIST_ROW_HEIGHT,
     overscan: 8,
   });
+  useEffect(() => {
+    gridVirtualizer.measure();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [grid.cols, grid.rowHeight]);
   useEffect(() => {
     listVirtualizer.scrollToIndex(0);
     gridVirtualizer.scrollToIndex(0);
@@ -500,8 +623,308 @@ export function LibraryView({
     setPicked([]);
   }
 
+  function renderGridCard(entry: LibraryEntry) {
+    const thumb = thumbs[entry.path];
+    const isSelected = entry.path === selectedPath;
+    const isActive = activePathSet.has(entry.path);
+    const isFav = favoriteSet.has(entry.path);
+    const isPicked = pickedSet.has(entry.path);
+    const playable = isPlayableKind(entry.kind);
+    const title = wallpaperDisplayTitle(entry.name);
+
+    if (entry.kind === "directory") {
+      const count = folderItemCount(entry.meta);
+      const caption =
+        count !== null
+          ? `${t(language, "lib.folderKind")} · ${t(language, "lib.folderMeta", { count })}`
+          : t(language, "lib.folderKind");
+      return (
+        <button
+          key={entry.path}
+          type="button"
+          onClick={() => void selectEntry(entry)}
+          title={title}
+          className="group/folder relative flex aspect-[16/10] w-full min-w-0 flex-col justify-between overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface-2 p-4 text-left transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:bg-surface-3"
+        >
+          <span className="flex size-11 items-center justify-center rounded-[var(--radius-md)] bg-surface-3 text-muted-foreground transition-colors duration-[var(--dur-fast)] group-hover/folder:text-foreground">
+            <IconFolder size={28} />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-semibold leading-[1.3] text-foreground">
+              {title}
+            </span>
+            <span className="mt-0.5 block truncate text-[11.5px] leading-[1.3] text-muted-foreground">
+              {caption}
+            </span>
+          </span>
+        </button>
+      );
+    }
+
+    const meta = cardMeta(entry, language);
+    const mono = isMonoMeta(entry);
+    const ring = isActive
+      ? "ring-2 ring-primary"
+      : isSelected
+        ? "ring-2 ring-ring"
+        : slideshowMode && isPicked
+          ? "ring-2 ring-primary/70"
+          : "";
+    return (
+      <div key={entry.path} className="group relative min-w-0">
+        <button
+          type="button"
+          onClick={(event) => {
+            if (slideshowMode && entry.kind === "image") {
+              togglePicked(entry, event.shiftKey);
+              return;
+            }
+            void selectEntry(entry);
+          }}
+          onDoubleClick={() => {
+            if (!slideshowMode && playable) onApplyEntry(entry);
+          }}
+          className={`relative block aspect-[16/10] w-full overflow-hidden rounded-[var(--radius-lg)] bg-surface-2 text-left ${ring}`}
+        >
+          {thumb ? (
+            <img
+              src={thumb}
+              alt={entry.name}
+              loading="lazy"
+              className="h-full w-full object-cover transition-transform duration-[var(--dur-slow)] ease-[var(--ease-out)] group-hover:scale-[1.03]"
+            />
+          ) : entry.kind === "video" ? (
+            <VideoThumb path={entry.path} name={entry.name} language={language} />
+          ) : (
+            <span className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-muted-foreground">
+              <IconKind kind={entry.kind} size={26} />
+              <span className="text-xs font-medium">{kindLabel(entry.kind, language)}</span>
+            </span>
+          )}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent"
+          />
+          {isActive ? (
+            <span
+              className="absolute top-2 left-2 inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium leading-[1.4] text-white"
+              title={t(language, "lib.active")}
+            >
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+              {t(language, "lib.playing")}
+            </span>
+          ) : null}
+          {slideshowMode && entry.kind === "image" ? (
+            <span
+              className={`absolute top-2 right-2 flex size-6 items-center justify-center rounded-[var(--radius-sm)] border ${
+                isPicked
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-white/60 bg-black/50 text-white"
+              }`}
+            >
+              {isPicked ? <IconCheck size={14} /> : null}
+            </span>
+          ) : null}
+          <span className="pointer-events-none absolute inset-x-0 bottom-0 flex min-w-0 flex-col gap-0.5 p-3">
+            <span
+              className="truncate text-[14.5px] font-semibold leading-[1.3] text-white"
+              title={title}
+            >
+              {title}
+            </span>
+            <span
+              className={`truncate text-[11.5px] leading-[1.3] text-white/75 ${
+                mono ? "font-mono" : ""
+              }`}
+              title={meta}
+            >
+              {meta}
+            </span>
+          </span>
+        </button>
+        {playable && !slideshowMode ? (
+          <div className="pointer-events-none absolute top-2 right-2 flex items-center gap-0.5 rounded-full bg-black/65 p-0.5 opacity-0 transition-opacity duration-[var(--dur-fast)] ease-[var(--ease-out)] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+            <button
+              type="button"
+              aria-label={t(language, "lib.apply", { name: entry.name })}
+              title={t(language, "lib.applyNow")}
+              disabled={applyPending}
+              onClick={() => onApplyEntry(entry)}
+              className="inline-flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors duration-[var(--dur-fast)] hover:bg-primary-hover disabled:opacity-45"
+            >
+              <IconPlay size={13} />
+            </button>
+            {onAddToPlaylist ? (
+              <button
+                type="button"
+                aria-label={t(language, "insp.addToPlaylist")}
+                title={t(language, "insp.addToPlaylist")}
+                onClick={() => onAddToPlaylist(entry)}
+                className="inline-flex size-8 items-center justify-center rounded-full text-white transition-colors duration-[var(--dur-fast)] hover:bg-white/15"
+              >
+                <IconPlus size={14} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-label={
+                isFav
+                  ? t(language, "lib.unfavorite", { name: entry.name })
+                  : t(language, "lib.favorite", { name: entry.name })
+              }
+              title={
+                isFav
+                  ? t(language, "lib.unfavorite", { name: entry.name })
+                  : t(language, "lib.favorite", { name: entry.name })
+              }
+              aria-pressed={isFav}
+              onClick={() => onToggleFavorite(entry)}
+              className={`inline-flex size-8 items-center justify-center rounded-full transition-colors duration-[var(--dur-fast)] hover:bg-white/15 ${
+                isFav ? "text-warning" : "text-white"
+              }`}
+            >
+              <IconStar size={14} filled={isFav} />
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderListRow(entry: LibraryEntry) {
+    const thumb = thumbs[entry.path];
+    const isSelected = entry.path === selectedPath;
+    const isActive = activePathSet.has(entry.path);
+    const isFav = favoriteSet.has(entry.path);
+    const isPicked = pickedSet.has(entry.path);
+    const playable = isPlayableKind(entry.kind);
+    const title = wallpaperDisplayTitle(entry.name);
+    const meta = entry.kind === "directory" ? "" : cardMeta(entry, language);
+    const mono = isMonoMeta(entry);
+    return (
+      <div
+        key={entry.path}
+        className={`flex h-14 items-center gap-3 border-b border-border px-3 transition-colors duration-[var(--dur-fast)] sm:px-4 ${
+          isSelected
+            ? "bg-primary-tint/50"
+            : isActive
+              ? "bg-surface-2"
+              : "hover:bg-surface-2/60"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={(event) => {
+            if (slideshowMode && entry.kind === "image") {
+              togglePicked(entry, event.shiftKey);
+              return;
+            }
+            void selectEntry(entry);
+          }}
+          onDoubleClick={() => {
+            if (!slideshowMode && playable) onApplyEntry(entry);
+          }}
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+        >
+          <span className="relative flex h-10 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[var(--radius-sm)] bg-surface-2 text-muted-foreground">
+            {thumb ? (
+              <img
+                src={thumb}
+                alt={entry.name}
+                loading="lazy"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <IconKind kind={entry.kind} size={18} />
+            )}
+            {isActive ? (
+              <span
+                aria-hidden="true"
+                className="absolute right-1 bottom-1 size-1.5 rounded-full bg-success ring-2 ring-black/30"
+              />
+            ) : null}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-center gap-2">
+              <span
+                className="truncate text-sm font-medium leading-[1.4] text-foreground"
+                title={title}
+              >
+                {title}
+              </span>
+              {isActive ? (
+                <Badge tone="success" dot className="shrink-0">
+                  {t(language, "lib.active")}
+                </Badge>
+              ) : null}
+              {slideshowMode && entry.kind === "image" && isPicked ? (
+                <Badge tone="accent" className="shrink-0">
+                  {t(language, "lib.selected")}
+                </Badge>
+              ) : null}
+            </span>
+            <span className="mt-0.5 flex min-w-0 items-center gap-2">
+              <Badge tone="neutral" className="shrink-0">
+                {kindLabel(entry.kind, language)}
+              </Badge>
+              {meta ? (
+                <span
+                  className={`truncate text-[11.5px] leading-[1.3] text-muted-foreground ${
+                    mono ? "font-mono" : ""
+                  }`}
+                  title={meta}
+                >
+                  {meta}
+                </span>
+              ) : null}
+            </span>
+          </span>
+        </button>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {playable ? (
+            <>
+              <RowAction
+                label={t(language, "lib.apply", { name: entry.name })}
+                title={t(language, "lib.applyNow")}
+                primary
+                disabled={applyPending}
+                onClick={() => onApplyEntry(entry)}
+              >
+                <IconPlay size={13} />
+              </RowAction>
+              {onAddToPlaylist ? (
+                <RowAction
+                  label={t(language, "insp.addToPlaylist")}
+                  onClick={() => onAddToPlaylist(entry)}
+                >
+                  <IconPlus size={14} />
+                </RowAction>
+              ) : null}
+              <RowAction
+                label={
+                  isFav
+                    ? t(language, "lib.unfavorite", { name: entry.name })
+                    : t(language, "lib.favorite", { name: entry.name })
+                }
+                active={isFav}
+                pressed={isFav}
+                onClick={() => onToggleFavorite(entry)}
+              >
+                <IconStar size={14} filled={isFav} />
+              </RowAction>
+            </>
+          ) : (
+            <Button variant="ghost" size="md" onClick={() => void selectEntry(entry)}>
+              {t(language, "lib.open")}
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       {showWorkshop ? (
         <WorkshopView
           language={language}
@@ -513,266 +936,273 @@ export function LibraryView({
           }}
         />
       ) : null}
-      {/* Glass Folder Address & Breadcrumbs Bar */}
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          setEditingPath(false);
-          setFilter("all");
-          void openFolder(pathInput.trim());
-        }}
-        className="glass-panel flex flex-wrap items-center gap-2 rounded-[8px] p-2.5"
-      >
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={loading}
-          onClick={() => void browseFolder()}
-          title={t(language, "lib.browseTitle")}
-        >
-          <IconFolder size={15} />
-          <span>{t(language, "lib.browse")}</span>
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={!parentFolder || loading}
-          onClick={() => {
-            if (!parentFolder) return;
+
+      {/* Toolbar: path row + search, filters, sort and view switch */}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2.5">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            setEditingPath(false);
             setFilter("all");
-            void openFolder(parentFolder);
+            void openFolder(pathInput.trim());
           }}
-          title={t(language, "lib.parentTitle")}
-          aria-label={t(language, "lib.parentLabel")}
+          className="flex min-w-[240px] flex-1 flex-wrap items-center gap-2"
         >
-          <IconFolderUp size={15} />
-          <span className="hidden sm:inline">{t(language, "lib.up")}</span>
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={loading}
-          onClick={async () => {
-            try {
-              setFilter("all");
-              const def = await defaultLibraryPath();
-              await openFolder(def);
-            } catch (err) {
-              setError(errorText(err));
-            }
-          }}
-          title={t(language, "lib.defaultTitle")}
-        >
-          {t(language, "lib.default")}
-        </Button>
-        {WORKSHOP_ENABLED ? (
           <Button
+            variant="secondary"
+            size="md"
+            disabled={loading}
+            onClick={() => void browseFolder()}
+            title={t(language, "lib.browseTitle")}
+          >
+            <IconFolder size={15} />
+            <span>{t(language, "lib.browse")}</span>
+          </Button>
+          <IconButton
+            label={t(language, "lib.parentLabel")}
             variant="ghost"
             size="sm"
-            onClick={() => setShowWorkshop(true)}
-            title={t(language, "workshop.subtitle")}
+            disabled={!parentFolder || loading}
+            onClick={() => {
+              if (!parentFolder) return;
+              setFilter("all");
+              void openFolder(parentFolder);
+            }}
           >
-            {t(language, "workshop.button")}
+            <IconFolderUp size={16} />
+          </IconButton>
+          <Button
+            variant="ghost"
+            size="md"
+            disabled={loading}
+            onClick={() => void openDefaultFolder()}
+            title={t(language, "lib.defaultTitle")}
+          >
+            {t(language, "lib.default")}
           </Button>
-        ) : null}
-
-        <div className="relative min-w-[180px] flex-1 sm:max-w-72">
-          <IconSearch
-            size={14}
-            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
-          />
-          <input
-            ref={searchInputRef}
-            type="search"
-            aria-label={t(language, "lib.filterLabel")}
-            placeholder={t(language, "lib.filterPlaceholder")}
-            value={search}
-            onChange={(event) => setSearch(event.currentTarget.value)}
-            className="h-8 w-full rounded-[var(--radius-md)] border border-border bg-input pr-7 pl-8 text-xs text-foreground placeholder:text-muted-foreground"
-          />
-          {search ? (
-            <button
-              type="button"
-              aria-label={t(language, "lib.clearSearch")}
-              onClick={() => setSearch("")}
-              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+          {WORKSHOP_ENABLED ? (
+            <Button
+              variant="ghost"
+              size="md"
+              onClick={() => setShowWorkshop(true)}
+              title={t(language, "workshop.subtitle")}
             >
-              <IconClose size={12} />
-            </button>
-          ) : null}
-        </div>
-
-        {editingPath || breadcrumbs.length === 0 ? (
-          <>
-            <div className="relative min-w-[200px] flex-1">
-              <input
-                aria-label={t(language, "lib.pathLabel")}
-                value={pathInput}
-                onChange={(event) => setPathInput(event.currentTarget.value)}
-                placeholder={t(language, "lib.pathPlaceholder")}
-                spellCheck={false}
-                className="h-8 w-full rounded-[var(--radius-sm)] border border-border bg-input px-3 font-mono text-xs text-foreground"
-              />
-            </div>
-            <Button type="submit" variant="secondary" size="sm" disabled={loading}>
-              {t(language, "lib.open")}
+              {t(language, "workshop.button")}
             </Button>
-            {breadcrumbs.length > 0 ? (
-              <Button
-                variant="ghost"
-                size="sm"
+          ) : null}
+
+          {editingPath || breadcrumbs.length === 0 ? (
+            <div className="flex min-w-[200px] flex-1 flex-wrap items-center gap-2">
+              <div className="relative min-w-[160px] flex-1">
+                <input
+                  aria-label={t(language, "lib.pathLabel")}
+                  value={pathInput}
+                  onChange={(event) => setPathInput(event.currentTarget.value)}
+                  placeholder={t(language, "lib.pathPlaceholder")}
+                  spellCheck={false}
+                  className="h-8 w-full rounded-[var(--radius-md)] border border-border bg-input px-3 font-mono text-xs text-foreground placeholder:text-faint-foreground"
+                />
+              </div>
+              <Button type="submit" variant="secondary" size="md" disabled={loading}>
+                {t(language, "lib.open")}
+              </Button>
+              {breadcrumbs.length > 0 ? (
+                <Button
+                  variant="ghost"
+                  size="md"
+                  onClick={() => {
+                    setPathInput(folder);
+                    setEditingPath(false);
+                  }}
+                >
+                  {t(language, "lib.cancel")}
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex min-h-[34px] min-w-[200px] flex-1 items-center gap-2 overflow-hidden rounded-[var(--radius-md)] border border-border bg-surface-2 px-2.5">
+              <nav
+                aria-label={t(language, "lib.breadcrumbs")}
+                className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden"
+              >
+                {breadcrumbs.map((crumb, index) => {
+                  const isLast = index === breadcrumbs.length - 1;
+                  return (
+                    <span
+                      key={crumb.path}
+                      className="inline-flex min-w-0 shrink items-center gap-0.5"
+                    >
+                      {index > 0 ? (
+                        <IconChevronRight size={12} className="shrink-0 text-faint-foreground" />
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={loading || isLast}
+                        onClick={() => {
+                          setFilter("all");
+                          void openFolder(crumb.path);
+                        }}
+                        title={crumb.path}
+                        className={`inline-flex min-h-8 max-w-[160px] items-center rounded-[var(--radius-xs)] px-1.5 py-1 font-mono text-[13px] leading-[1.3] transition-colors duration-[var(--dur-fast)] ${
+                          isLast
+                            ? "font-medium text-foreground"
+                            : "text-muted-foreground hover:bg-surface-3 hover:text-foreground"
+                        }`}
+                      >
+                        <span className="truncate">{crumb.label}</span>
+                      </button>
+                    </span>
+                  );
+                })}
+              </nav>
+              <button
+                type="button"
                 onClick={() => {
                   setPathInput(folder);
-                  setEditingPath(false);
+                  setEditingPath(true);
                 }}
+                className="inline-flex min-h-8 shrink-0 items-center rounded-[var(--radius-xs)] px-2 py-1 text-xs font-medium text-primary-ink transition-colors duration-[var(--dur-fast)] hover:bg-primary-tint"
               >
-                {t(language, "lib.cancel")}
-              </Button>
-            ) : null}
-          </>
-        ) : (
-          <div className="flex min-w-[200px] flex-1 items-center justify-between gap-2 overflow-hidden rounded-[var(--radius-sm)] border border-border bg-surface-2/50 px-2.5 py-1">
-            <nav aria-label={t(language, "lib.breadcrumbs")} className="flex min-w-0 items-center gap-1 overflow-x-auto">
-              {breadcrumbs.map((crumb, index) => {
-                const isLast = index === breadcrumbs.length - 1;
-                return (
-                  <span key={crumb.path} className="inline-flex shrink-0 items-center gap-1">
-                    {index > 0 ? (
-                      <IconChevronRight size={12} className="text-muted-foreground" />
-                    ) : null}
-                    <button
-                      type="button"
-                      disabled={loading || isLast}
-                      onClick={() => {
-                        setFilter("all");
-                        void openFolder(crumb.path);
-                      }}
-                      className={`rounded px-1.5 py-0.5 font-mono text-xs transition-colors ${
-                        isLast
-                          ? "font-medium text-foreground"
-                          : "text-muted-foreground hover:bg-surface-3 hover:text-foreground"
-                      }`}
-                    >
-                      {crumb.label}
-                    </button>
-                  </span>
-                );
-              })}
-            </nav>
-            <button
-              type="button"
-              onClick={() => {
-                setPathInput(folder);
-                setEditingPath(true);
-              }}
-              className="shrink-0 rounded px-2 py-0.5 text-xs font-medium text-primary-ink hover:bg-primary-tint"
-            >
-              {t(language, "lib.edit")}
-            </button>
+                {t(language, "lib.edit")}
+              </button>
+            </div>
+          )}
+
+          <IconButton
+            label={t(language, "lib.reload")}
+            variant="ghost"
+            size="sm"
+            disabled={loading}
+            onClick={() => void openFolder(folder)}
+          >
+            <IconRefresh size={15} className={loading ? "animate-spin" : ""} />
+          </IconButton>
+        </form>
+
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          <div className="relative w-full min-w-0 sm:w-[280px]">
+            <IconSearch
+              size={15}
+              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
+            />
+            <input
+              ref={searchInputRef}
+              type="search"
+              aria-label={t(language, "lib.filterLabel")}
+              placeholder={t(language, "lib.searchHint")}
+              value={search}
+              onChange={(event) => setSearch(event.currentTarget.value)}
+              className="h-8 w-full rounded-[var(--radius-md)] border border-border bg-input pr-10 pl-8 text-[13px] text-foreground placeholder:text-faint-foreground [&::-webkit-search-cancel-button]:appearance-none"
+            />
+            {search ? (
+              <button
+                type="button"
+                aria-label={t(language, "lib.clearSearch")}
+                title={t(language, "lib.clearSearch")}
+                onClick={() => setSearch("")}
+                className="absolute top-1/2 right-0 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-[var(--radius-md)] text-muted-foreground transition-colors duration-[var(--dur-fast)] hover:text-foreground"
+              >
+                <IconClose size={14} />
+              </button>
+            ) : (
+              <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2">
+                <Kbd>/</Kbd>
+              </span>
+            )}
           </div>
-        )}
 
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={loading}
-          aria-label={t(language, "lib.reload")}
-          title={t(language, "lib.reloadTitle")}
-          onClick={() => void openFolder(folder)}
-        >
-          <IconRefresh size={14} className={loading ? "animate-spin" : ""} />
-        </Button>
-      </form>
-
-      {/* Search, Filter & Sort Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label={t(language, "lib.filterByType")} className="flex flex-wrap gap-1">
-            {FILTER_ORDER.filter((tab) => tab.value === "all" || tab.value === "favorites" || counts[tab.value as KindFilter] > 0).map((tab) => {
-              const active = filter === tab.value;
-              const count = counts[tab.value];
-              return (
-                <button
-                  key={tab.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setFilter(tab.value)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 text-xs font-medium transition-colors ${
-                    active
-                      ? "bg-primary-tint text-primary-ink"
-                      : "text-muted-foreground hover:bg-surface-2 hover:text-foreground"
-                  }`}
-                >
-                  <span>{t(language, tab.labelKey as import("../i18n").TranslationKey)}</span>
-                  <span className="tabular-nums text-xs opacity-75">{count}</span>
-                </button>
-              );
-            })}
+          <div className="min-w-0 max-w-full">
+            <SegmentedControl
+              ariaLabel={t(language, "lib.filterByType")}
+              value={filter}
+              onChange={(next) => setFilter(next)}
+              options={filterOptions}
+              size="md"
+            />
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+          <label className="relative inline-flex min-w-0 items-center">
             <span className="sr-only">{t(language, "lib.sortLabel")}</span>
             <select
               aria-label={t(language, "lib.sortAria")}
               value={sortMode}
               onChange={(event) => setSortMode(event.currentTarget.value as SortMode)}
-              className="h-8 rounded-[var(--radius-sm)] border border-border bg-input px-2 text-xs text-foreground"
+              className="h-8 max-w-full appearance-none rounded-[var(--radius-md)] border border-border bg-input pr-7 pl-2.5 text-xs text-foreground"
             >
               <option value="folders">{t(language, "lib.sortFolders")}</option>
               <option value="name">{t(language, "lib.sortName")}</option>
               <option value="kind">{t(language, "lib.sortKind")}</option>
             </select>
+            <IconChevronDown
+              size={14}
+              className="pointer-events-none absolute right-2 text-muted-foreground"
+            />
           </label>
 
           {images.length > 0 ? (
             <Button
               variant={slideshowMode ? "secondary" : "outline"}
-              size="sm"
+              size="md"
               onClick={() => {
                 setSlideshowMode((prev) => !prev);
                 setPicked([]);
               }}
             >
-              <IconSlideshow size={14} />
-              <span>{slideshowMode ? t(language, "lib.exitSlideshow") : t(language, "lib.slideshow")}</span>
+              <IconSlideshow size={15} />
+              <span>
+                {slideshowMode ? t(language, "lib.exitSlideshow") : t(language, "lib.slideshow")}
+              </span>
             </Button>
           ) : null}
 
-          <SegmentedControl
-            ariaLabel={t(language, "lib.layout")}
-            value={viewMode}
-            onChange={onChangeViewMode}
-            options={[
-              { value: "grid", label: t(language, "lib.grid"), icon: <LayoutGrid size={13} strokeWidth={1.5} /> },
-              { value: "list", label: t(language, "lib.list"), icon: <List size={13} strokeWidth={1.5} /> },
-            ]}
-          />
+          <div
+            role="group"
+            aria-label={t(language, "lib.layout")}
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--radius-md)] border border-border bg-surface-1 p-0.5"
+          >
+            <IconButton
+              label={t(language, "lib.grid")}
+              variant={viewMode === "grid" ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={viewMode === "grid"}
+              onClick={() => onChangeViewMode("grid")}
+            >
+              <IconLibrary size={15} />
+            </IconButton>
+            <IconButton
+              label={t(language, "lib.list")}
+              variant={viewMode === "list" ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={viewMode === "list"}
+              onClick={() => onChangeViewMode("list")}
+            >
+              <IconList size={15} />
+            </IconButton>
+          </div>
         </div>
       </div>
 
       {/* Multi-select Image Slideshow bar */}
       {slideshowMode ? (
-        <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-[8px] bg-primary-tint px-4 py-3">
-          <div>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-primary/25 bg-primary-tint px-4 py-3">
+          <div className="min-w-0">
             <p className="text-sm font-semibold text-foreground">
               {t(language, "lib.slideTitle")}
             </p>
-            <p className="text-xs text-muted-foreground">
-              {t(language, "lib.slideHint")}
-            </p>
+            <p className="text-xs text-muted-foreground">{t(language, "lib.slideHint")}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Button
               variant="outline"
-              size="sm"
+              size="md"
               onClick={() => {
                 setPicked(allImagesPicked ? [] : images.map((i) => i.path));
                 setLastPickedPath(null);
               }}
             >
-              {allImagesPicked ? t(language, "lib.deselectAll") : t(language, "lib.selectAll", { count: images.length })}
+              {allImagesPicked
+                ? t(language, "lib.deselectAll")
+                : t(language, "lib.selectAll", { count: images.length })}
             </Button>
             <div className="flex items-center gap-1">
               <input
@@ -780,7 +1210,7 @@ export function LibraryView({
                 inputMode="numeric"
                 value={slideInterval}
                 onChange={(event) => setSlideInterval(event.currentTarget.value)}
-                className="h-8 w-16 rounded-[var(--radius-sm)] border border-border bg-input px-2 text-center tabular-nums text-xs text-foreground"
+                className="h-8 w-16 rounded-[var(--radius-md)] border border-border bg-input px-2 text-center text-xs tabular-nums text-foreground"
               />
               <select
                 aria-label={t(language, "lib.slideUnit")}
@@ -788,7 +1218,7 @@ export function LibraryView({
                 onChange={(event) =>
                   setSlideUnit(event.currentTarget.value === "seconds" ? "seconds" : "minutes")
                 }
-                className="h-8 rounded-[var(--radius-sm)] border border-border bg-input px-2 text-xs text-foreground"
+                className="h-8 rounded-[var(--radius-md)] border border-border bg-input px-2 text-xs text-foreground"
               >
                 <option value="seconds">{t(language, "lib.sec")}</option>
                 <option value="minutes">{t(language, "lib.min")}</option>
@@ -796,13 +1226,15 @@ export function LibraryView({
             </div>
             <Button
               variant="primary"
-              size="sm"
+              size="md"
               disabled={picked.length === 0 || applyPending}
               onClick={handleStartSlideshow}
             >
               <IconPlay size={13} />
               <span>
-                {picked.length === 0 ? t(language, "lib.selectImages") : t(language, "lib.rotateImages", { count: picked.length })}
+                {picked.length === 0
+                  ? t(language, "lib.selectImages")
+                  : t(language, "lib.rotateImages", { count: picked.length })}
               </span>
             </Button>
           </div>
@@ -814,7 +1246,7 @@ export function LibraryView({
           title={t(language, "lib.couldNotOpen")}
           message={error}
           action={
-            <Button size="sm" variant="secondary" onClick={() => void openFolder(folder)}>
+            <Button size="md" variant="secondary" onClick={() => void openFolder(folder)}>
               {t(language, "lib.retry")}
             </Button>
           }
@@ -823,23 +1255,21 @@ export function LibraryView({
 
       {/* Main Content Region */}
       {truncated && !loading && filter !== "favorites" ? (
-        <p className="rounded-[var(--radius-sm)] border border-border bg-surface-2 px-3 py-2 text-xs text-muted-foreground">
-          {t(language, "lib.truncated", { count: entries.length })}
+        <p className="flex items-start gap-2 rounded-[var(--radius-md)] border border-border bg-surface-2 px-3 py-2 text-xs text-muted-foreground">
+          <IconAlert size={14} className="mt-0.5 shrink-0" />
+          <span>{t(language, "lib.truncated", { count: entries.length })}</span>
         </p>
       ) : null}
       {loading && filter !== "favorites" ? (
-        <div className="grid gap-3.5" style={{ gridTemplateColumns: `repeat(${Math.max(1, gridCols)}, minmax(0, 1fr))` }}>
+        <div
+          className="grid gap-4"
+          style={{ gridTemplateColumns: "repeat(auto-fill, minmax(236px, 1fr))" }}
+        >
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="overflow-hidden rounded-[8px] bg-surface-1"
-            >
-              <div className="aspect-video animate-pulse bg-surface-2" />
-              <div className="space-y-2 p-3">
-                <div className="h-4 w-2/3 animate-pulse rounded bg-surface-2" />
-                <div className="h-3 w-1/3 animate-pulse rounded bg-surface-2" />
-              </div>
-            </div>
+              className="aspect-[16/10] animate-pulse rounded-[var(--radius-lg)] bg-surface-2"
+            />
           ))}
         </div>
       ) : error && entries.length === 0 && filter !== "favorites" ? null : visible.length === 0 ? (
@@ -863,7 +1293,7 @@ export function LibraryView({
             filter === "favorites" || entries.length > 0 ? (
               <Button
                 variant="secondary"
-                size="sm"
+                size="md"
                 onClick={() => {
                   setSearch("");
                   setFilter("all");
@@ -871,230 +1301,73 @@ export function LibraryView({
               >
                 {t(language, "lib.showAll")}
               </Button>
-            ) : undefined
+            ) : (
+              <Button variant="secondary" size="md" onClick={() => void openDefaultFolder()}>
+                {t(language, "lib.openDefault")}
+              </Button>
+            )
           }
         />
       ) : viewMode === "grid" ? (
         <div
-          ref={scrollRef}
+          ref={attachScroll}
           className="scroll-stable max-h-[calc(100vh-340px)] min-h-[280px] overflow-y-auto pr-1"
         >
-          <div className="relative" style={{ height: `${gridVirtualizer.getTotalSize()}px` }}>
+          <div
+            className="relative w-full"
+            style={{ height: `${gridVirtualizer.getTotalSize()}px` }}
+          >
             {gridVirtualizer.getVirtualItems().map((vRow) => {
               const rowIndex = vRow.index;
-              const rowEntries = visible.slice(rowIndex * gridCols, rowIndex * gridCols + gridCols);
+              const rowEntries = visible.slice(
+                rowIndex * grid.cols,
+                rowIndex * grid.cols + grid.cols,
+              );
               return (
                 <div
                   key={vRow.key}
-                  className="grid gap-3.5"
+                  className="grid items-start gap-4"
                   style={{
                     position: "absolute",
                     top: 0,
                     left: 0,
                     width: "100%",
-                    gridTemplateColumns: `repeat(${Math.max(1, gridCols)}, minmax(0, 1fr))`,
+                    gridTemplateColumns: `repeat(${Math.max(1, grid.cols)}, minmax(0, 1fr))`,
                     transform: `translateY(${vRow.start}px)`,
-                    paddingBottom: 14,
                   }}
                 >
-                  {rowEntries.map((entry) => {
-                    const thumb = thumbs[entry.path];
-                    const isSelected = entry.path === selectedPath;
-                    const isActive = activePathSet.has(entry.path);
-                    const isFav = favoriteSet.has(entry.path);
-                    const isPicked = pickedSet.has(entry.path);
-                    const playable = isPlayableKind(entry.kind);
-                    return (
-                      <div
-                        key={entry.path}
-                        className={`group relative flex flex-col overflow-hidden rounded-[8px] bg-surface-1 ${
-                          isSelected ? "ring-2 ring-inset ring-primary" : ""
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            if (slideshowMode && entry.kind === "image") {
-                              togglePicked(entry, event.shiftKey);
-                              return;
-                            }
-                            void selectEntry(entry);
-                          }}
-                          onDoubleClick={() => {
-                            if (!slideshowMode && playable) onApplyEntry(entry);
-                          }}
-                          className="relative aspect-video w-full overflow-hidden bg-surface-2/80 text-left"
-                        >
-                          {thumb ? (
-                            <img src={thumb} alt={entry.name} loading="lazy" className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]" />
-                          ) : entry.kind === "video" ? (
-                            <VideoThumb path={entry.path} name={entry.name} language={language} />
-                          ) : (
-                            <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-muted-foreground">
-                              <IconKind kind={entry.kind} size={24} />
-                              <span className="text-xs font-medium">{kindLabel(entry.kind, language)}</span>
-                            </div>
-                          )}
-                          {isActive ? (
-                            <span className="absolute top-2 left-2 inline-flex items-center gap-1" title={t(language, "lib.active")}>
-                              <span aria-hidden="true" className="size-[6px] rounded-full bg-success ring-2 ring-black/30" />
-                              <span className="sr-only">{t(language, "lib.active")}</span>
-                            </span>
-                          ) : null}
-                          {!slideshowMode ? (
-                            <span className="pointer-events-none absolute top-2 right-2 rounded-[4px] bg-black/45 px-1.5 py-0.5 text-[11px] font-medium text-white/85">
-                              {kindLabel(entry.kind, language)}
-                            </span>
-                          ) : null}
-                          {slideshowMode && entry.kind === "image" ? (
-                            <span className={`absolute top-2 right-2 flex size-6 items-center justify-center rounded-[var(--radius-sm)] border ${isPicked ? "border-primary bg-primary text-primary-foreground" : "border-white/50 bg-black/50 text-white"}`}>
-                              {isPicked ? <IconCheck size={14} /> : null}
-                            </span>
-                          ) : null}
-                          {/* Bottom scrim so the hover tools stay readable on bright previews. */}
-                          {playable && !slideshowMode ? (
-                            <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
-                          ) : null}
-                          {/* Hover tools (spek v2.0): star / add-to-playlist / play. No button strip under the card. */}
-                          {playable && !slideshowMode ? (
-                            <span className="absolute right-2 bottom-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
-                              <span
-                                role="button"
-                                tabIndex={0}
-                                aria-label={isFav ? t(language, "lib.unfavorite", { name: entry.name }) : t(language, "lib.favorite", { name: entry.name })}
-                                aria-pressed={isFav}
-                                title={t(language, "lib.favorite", { name: entry.name })}
-                                onClick={(e) => { e.stopPropagation(); onToggleFavorite(entry); }}
-                                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onToggleFavorite(entry); } }}
-                                className={`flex size-7 items-center justify-center rounded-[6px] bg-black/60 transition-colors ${isFav ? "text-warning" : "text-white hover:bg-black/80"}`}
-                              >
-                                <Star size={13} strokeWidth={1.5} fill={isFav ? "currentColor" : "none"} />
-                              </span>
-                              {onAddToPlaylist ? (
-                                <span
-                                  role="button"
-                                  tabIndex={0}
-                                  aria-label={t(language, "insp.addToPlaylist")}
-                                  title={t(language, "insp.addToPlaylist")}
-                                  onClick={(e) => { e.stopPropagation(); onAddToPlaylist(entry); }}
-                                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onAddToPlaylist(entry); } }}
-                                  className="flex size-7 items-center justify-center rounded-[6px] bg-black/60 text-white transition-colors hover:bg-black/80"
-                                >
-                                  <Plus size={13} strokeWidth={1.5} />
-                                </span>
-                              ) : null}
-                              <span
-                                role="button"
-                                tabIndex={0}
-                                aria-label={t(language, "lib.apply", { name: entry.name })}
-                                title={t(language, "lib.applyNow")}
-                                onClick={(e) => { e.stopPropagation(); if (!applyPending) onApplyEntry(entry); }}
-                                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); if (!applyPending) onApplyEntry(entry); } }}
-                                className={`flex size-7 items-center justify-center rounded-[6px] bg-black/60 text-white transition-colors hover:bg-primary ${applyPending ? "opacity-45" : ""}`}
-                              >
-                                <Play size={12} strokeWidth={1.5} />
-                              </span>
-                            </span>
-                          ) : null}
-                        </button>
-                        <div className="px-3 py-2.5">
-                          <button
-                            type="button"
-                            onClick={() => void selectEntry(entry)}
-                            className="block w-full truncate text-left text-sm font-medium text-foreground hover:text-primary-ink"
-                            title={entry.path}
-                          >
-                            {wallpaperDisplayTitle(entry.name)}
-                          </button>
-                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                            {entry.meta || kindLabel(entry.kind, language)}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {rowEntries.map((entry) => renderGridCard(entry))}
                 </div>
               );
             })}
           </div>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-[8px] bg-surface-1">
-          <div className="grid grid-cols-[1fr_90px_110px_120px] border-b border-border bg-surface-2/60 px-4 py-2.5 text-xs font-medium text-muted-foreground">
-            <span>{t(language, "lib.nameCol")}</span>
-            <span>{t(language, "lib.typeCol")}</span>
-            <span>{t(language, "lib.statusCol")}</span>
-            <span className="text-right">{t(language, "lib.actionsCol")}</span>
-          </div>
-          <div ref={scrollRef} className="scroll-stable relative max-h-[calc(100vh-340px)] min-h-[280px] overflow-y-auto">
-            <div className="relative w-full" style={{ height: `${listVirtualizer.getTotalSize()}px` }}>
+        <div className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface-1">
+          <div
+            ref={attachScroll}
+            className="scroll-stable relative max-h-[calc(100vh-340px)] min-h-[280px] overflow-y-auto"
+          >
+            <div
+              className="relative w-full"
+              style={{ height: `${listVirtualizer.getTotalSize()}px` }}
+            >
               {listVirtualizer.getVirtualItems().map((vRow) => {
                 const entry = visible[vRow.index];
                 if (!entry) return null;
-                const isSelected = entry.path === selectedPath;
-                const isActive = activePathSet.has(entry.path);
-                const isFav = favoriteSet.has(entry.path);
-                const playable = isPlayableKind(entry.kind);
                 return (
                   <div
                     key={vRow.key}
-                    className={`grid grid-cols-[1fr_90px_110px_120px] items-center border-b border-border px-4 text-sm transition-colors ${isSelected ? "bg-primary-tint/50" : "hover:bg-surface-2/50"}`}
-                    style={{ position: "absolute", top: 0, left: 0, width: "100%", height: `${vRow.size}px`, transform: `translateY(${vRow.start}px)` }}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      height: `${vRow.size}px`,
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
                   >
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        if (slideshowMode && entry.kind === "image") {
-                          togglePicked(entry, event.shiftKey);
-                          return;
-                        }
-                        void selectEntry(entry);
-                      }}
-                      className="flex min-w-0 items-center gap-2.5 text-left font-medium text-foreground hover:text-primary-ink"
-                    >
-                      <IconKind kind={entry.kind} size={16} />
-                      <span className="truncate">{wallpaperDisplayTitle(entry.name)}</span>
-                      {entry.meta ? <span className="hidden shrink-0 text-xs text-muted-foreground lg:inline">{entry.meta}</span> : null}
-                    </button>
-                    <span className="px-3 text-xs text-muted-foreground">{kindLabel(entry.kind, language)}</span>
-                    <span className="px-3">
-                      {isActive ? (
-                        <Badge tone="success" dot>{t(language, "lib.active")}</Badge>
-                      ) : slideshowMode && pickedSet.has(entry.path) ? (
-                        <Badge tone="accent">{t(language, "lib.selected")}</Badge>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">{playable ? t(language, "lib.ready") : t(language, "lib.folderKind")}</span>
-                      )}
-                    </span>
-                    <span className="px-4 text-right">
-                      {playable ? (
-                        <span className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            aria-label={isFav ? t(language, "lib.unfavorite", { name: entry.name }) : t(language, "lib.favorite", { name: entry.name })}
-                            aria-pressed={isFav}
-                            onClick={() => onToggleFavorite(entry)}
-                            className={`flex size-7 items-center justify-center rounded-[6px] transition-colors ${isFav ? "text-warning" : "text-muted-foreground hover:bg-surface-2 hover:text-foreground"}`}
-                          >
-                            <Star size={13} strokeWidth={1.5} fill={isFav ? "currentColor" : "none"} />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={t(language, "lib.apply", { name: entry.name })}
-                            disabled={applyPending}
-                            onClick={() => onApplyEntry(entry)}
-                            title={t(language, "lib.applyNow")}
-                            className="flex size-7 items-center justify-center rounded-[6px] bg-surface-2/80 text-foreground transition-colors hover:bg-primary hover:text-primary-foreground disabled:opacity-45"
-                          >
-                            <Play size={12} strokeWidth={1.5} />
-                          </button>
-                        </span>
-                      ) : (
-                        <Button size="sm" variant="ghost" onClick={() => void selectEntry(entry)}>
-                          {t(language, "lib.open")}
-                        </Button>
-                      )}
-                    </span>
+                    {renderListRow(entry)}
                   </div>
                 );
               })}

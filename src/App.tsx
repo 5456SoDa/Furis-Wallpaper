@@ -331,7 +331,7 @@ function App() {
         return;
       }
       const dark = root.classList.contains("dark");
-      const surface = dark ? "#181b21" : "#f7f8fb";
+      const surface = dark ? "#101218" : "#FBFAF7";
       const ink = readableAccent(accent, surface);
       root.style.setProperty("--primary", accent);
       root.style.setProperty(
@@ -872,8 +872,6 @@ function App() {
         onOpenShortcuts={() => setShortcutsOpen(true)}
         telemetry={daemon.telemetry}
         onRestart={() => void handleRestartDaemon()}
-        settings={settings}
-        onGlassChange={(glassPreset, glassOpacity) => updateSettings({ glassPreset, glassOpacity, acrylic: true })}
         onViewEngineDetails={() => setPage("displays")}
       />
 
@@ -895,18 +893,18 @@ function App() {
         />
 
         {latestVersion && !updateDismissed ? (
-          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary/10 px-4 py-2 text-sm text-foreground lg:px-6">
-            <span>{t(settings.language, "update.available", { version: latestVersion })}</span>
+          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary-tint px-4 py-2 text-[13px] text-foreground lg:px-6">
+            <span className="min-w-0">{t(settings.language, "update.available", { version: latestVersion })}</span>
             <button
               type="button"
-              className="font-medium text-primary-ink hover:underline"
+              className="inline-flex min-h-8 items-center font-medium text-primary-ink hover:underline"
               onClick={() => void openUrl("https://github.com/5456SoDa/Furis-Wallpaper/releases").catch(() => undefined)}
             >
               {t(settings.language, "update.openDownloads")}
             </button>
             <button
               type="button"
-              className="text-muted-foreground hover:text-foreground"
+              className="ml-auto inline-flex min-h-8 items-center text-muted-foreground hover:text-foreground"
               onClick={() => setUpdateDismissed(true)}
             >
               {t(settings.language, "update.dismiss")}
@@ -914,7 +912,8 @@ function App() {
           </div>
         ) : null}
 
-        <main className="scroll-stable min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 lg:px-6">
+        <main className="scroll-stable min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+          <div className="mx-auto w-full max-w-[var(--content-max)] px-4 py-5 lg:px-6 lg:py-6">
           {!daemon.loading && (!daemon.running || daemon.error) ? (
             <div className="mb-5">
               <ErrorBanner
@@ -1000,7 +999,7 @@ function App() {
 
           {detailOpen && inspection ? (
             <div className="fixed inset-x-0 bottom-0 z-40" style={{ top: 44 }}>
-              <div aria-hidden="true" className="absolute inset-0 bg-black/40" onClick={() => { setDetailOpen(false); (lastCardRef.current as HTMLElement | null)?.focus?.(); }} />
+              <div aria-hidden="true" className="absolute inset-0 bg-scrim" onClick={() => { setDetailOpen(false); (lastCardRef.current as HTMLElement | null)?.focus?.(); }} />
               <div ref={drawerRef} style={{ width: "min(var(--detail-w), 92vw)" }} className="absolute inset-y-0 right-0">
                 <InspectorPanel
                   inspection={inspection}
@@ -1086,6 +1085,7 @@ function App() {
               latestVersion={latestVersion}
             />
           ) : null}
+          </div>
         </main>
 
         <NowPlayingBar

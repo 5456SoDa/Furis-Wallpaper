@@ -4,7 +4,16 @@ All notable changes to Furis are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Furis uses SemVer: `0.3.x` is a patch line.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-16
+
+### Changed
+
+- Redesigned interface (Gallery OS): new design tokens and bilingual type
+  system (Anuphan, Bricolage Grotesque, JetBrains Mono), rail + stage shell
+  with transport strip, media-first library gallery, catalogue-style
+  inspector drawer, monitor wall with meters panel, queue-style playlist,
+  indexed flat settings, restyled dialogs and toasts, and plain-language
+  EN/TH copy.
 
 ## [0.3.1] - 2026-12-15
 

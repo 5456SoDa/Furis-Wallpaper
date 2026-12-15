@@ -15,7 +15,7 @@ export interface SavedWallpaper {
 export interface ManagerSettings {
   language: Language;
   theme: ThemeMode;
-  /** Hex accent colour. Empty means the built-in Iris violet. */
+  /** Hex accent colour. Empty means the built-in iris periwinkle (--primary). */
   accentColor: string;
   libraryPath: string;
   scale: ScaleMode;
@@ -61,17 +61,40 @@ export interface ManagerSettings {
 /** Ready-made accent colours for the appearance section. */
 export const ACCENT_PRESETS: { label: string; value: string }[] = [
   { label: "Furis", value: "" },
-  { label: "Violet", value: "#7c3aed" },
-  { label: "Ocean", value: "#2563eb" },
-  { label: "Teal", value: "#0d9488" },
-  { label: "Forest", value: "#15803d" },
-  { label: "Amber", value: "#b45309" },
-  { label: "Rose", value: "#e11d48" },
-  { label: "Slate", value: "#475569" },
+  { label: "Cobalt", value: "#2F6BFF" },
+  { label: "Teal", value: "#0E9F8E" },
+  { label: "Moss", value: "#4D7C0F" },
+  { label: "Amber", value: "#C2701A" },
+  { label: "Rose", value: "#D6426A" },
+  { label: "Plum", value: "#8B5CF6" },
+  { label: "Slate", value: "#64748B" },
 ];
 
 export function isHexColour(value: string): boolean {
   return /^#[0-9a-f]{6}$/i.test(value);
+}
+
+/** Default accent fill of the built-in Furis preset, matching `--primary` per theme. */
+export function defaultAccentHex(dark: boolean): string {
+  return dark ? "#8C90FF" : "#5558E0";
+}
+
+export type WindowFinish = "solid" | "frosted" | "acrylic";
+
+export function finishFor(settings: Pick<ManagerSettings, "acrylic" | "glassOpacity">): WindowFinish {
+  if (!settings.acrylic) return "solid";
+  return settings.glassOpacity >= 0.8 ? "acrylic" : "frosted";
+}
+
+export function finishPatch(finish: WindowFinish): { acrylic: boolean; glassOpacity: number } {
+  switch (finish) {
+    case "solid":
+      return { acrylic: false, glassOpacity: 0.8 };
+    case "frosted":
+      return { acrylic: true, glassOpacity: 0.62 };
+    case "acrylic":
+      return { acrylic: true, glassOpacity: 0.85 };
+  }
 }
 
 function hexParts(hex: string): [number, number, number] | null {

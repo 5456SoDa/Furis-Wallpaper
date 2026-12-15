@@ -1,21 +1,25 @@
-import { useEffect, useRef, useState } from "react";
-import { AppWindow, Images, ListMusic, Settings2 } from "lucide-react";
-import { GLASS_PRESETS, type ManagerSettings } from "../settings";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatBytes } from "../types";
 import type { TelemetryReport } from "../types";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import type { ThemeMode } from "../settings";
 import type { PageId } from "../types";
 import { t, type Language } from "../i18n";
+import { IconButton } from "./ui/Primitives";
 import {
+  FurisMark,
   IconChevronLeft,
   IconChevronRight,
   IconClose,
   IconKeyboard,
   IconMoon,
-  IconPalette,
   IconRefresh,
   IconSun,
+  NavDisplays,
+  NavImport,
+  NavLibrary,
+  NavPlaylist,
+  NavSettings,
 } from "./ui/Icons";
 
 interface SidebarProps {
@@ -37,27 +41,15 @@ interface SidebarProps {
   onOpenShortcuts: () => void;
   telemetry?: TelemetryReport | null;
   onRestart?: () => void;
-  settings?: Pick<ManagerSettings, "glassPreset" | "glassOpacity" | "acrylic">;
-  onGlassChange?: (preset: number, opacity: number) => void;
   onViewEngineDetails?: () => void;
 }
 
-interface NavGroup {
+interface NavItem {
+  id: PageId;
   label: string;
-  items: { id: PageId; label: string; badge?: string; activeDot?: boolean }[];
-}
-
-function pageIcon(id: PageId) {
-  switch (id) {
-    case "library":
-      return <Images size={20} />;
-    case "displays":
-      return <AppWindow size={20} />;
-    case "playlist":
-      return <ListMusic size={20} />;
-    case "settings":
-      return <Settings2 size={20} />;
-  }
+  icon: ReactNode;
+  badge?: string;
+  activeDot?: boolean;
 }
 
 export function Sidebar({
@@ -79,12 +71,9 @@ export function Sidebar({
   onOpenShortcuts,
   telemetry,
   onRestart,
-  settings,
-  onGlassChange,
   onViewEngineDetails,
 }: SidebarProps) {
   const [engineOpen, setEngineOpen] = useState(false);
-  const [glassOpen, setGlassOpen] = useState(false);
   const drawerRef = useRef<HTMLElement | null>(null);
   useFocusTrap(drawerRef, mobileOpen);
 
@@ -97,41 +86,133 @@ export function Sidebar({
     return () => window.removeEventListener("keydown", onKey);
   }, [mobileOpen, onCloseMobile]);
 
-  const groups: NavGroup[] = [
+  const items: NavItem[] = [
     {
-      label: t(language, "nav.workspace"),
-      items: [
-        { id: "library", label: t(language, "nav.library") },
-        {
-          id: "displays",
-          label: t(language, "nav.displays"),
-          badge: displayCount > 0 ? String(displayCount) : undefined,
-        },
-        {
-          id: "playlist",
-          label: t(language, "nav.playlist"),
-          badge: playlistCount > 0 ? String(playlistCount) : undefined,
-          activeDot: playlistActive,
-        },
-      ],
+      id: "library",
+      label: t(language, "nav.library"),
+      icon: <NavLibrary size={18} />,
     },
     {
-      label: t(language, "nav.system"),
-      items: [{ id: "settings", label: t(language, "nav.settings") }],
+      id: "displays",
+      label: t(language, "nav.displays"),
+      icon: <NavDisplays size={18} />,
+      badge: displayCount > 0 ? String(displayCount) : undefined,
+    },
+    {
+      id: "playlist",
+      label: t(language, "nav.playlist"),
+      icon: <NavPlaylist size={18} />,
+      badge: playlistCount > 0 ? String(playlistCount) : undefined,
+      activeDot: playlistActive,
+    },
+    {
+      id: "import",
+      label: t(language, "nav.import"),
+      icon: <NavImport size={18} />,
+    },
+    {
+      id: "settings",
+      label: t(language, "nav.settings"),
+      icon: <NavSettings size={18} />,
     },
   ];
 
-  const themeLabel = theme === "system" ? t(language, "nav.themeSystem") : theme === "dark" ? t(language, "nav.themeDark") : t(language, "nav.themeLight");
+  const themeLabel =
+    theme === "system"
+      ? t(language, "nav.themeSystem")
+      : theme === "dark"
+        ? t(language, "nav.themeDark")
+        : t(language, "nav.themeLight");
   const themeIcon = theme === "light" ? <IconSun size={16} /> : <IconMoon size={16} />;
+
+  const engineLabel = daemonRunning
+    ? t(language, "nav.engineReady")
+    : t(language, "nav.engineOffline");
+
+  const enginePopover = (compact: boolean) => (
+    <div
+      role="dialog"
+      aria-label={t(language, "nav.enginePopover")}
+      className={`absolute z-30 rounded-[var(--radius-md)] border border-border bg-popover p-3 shadow-[var(--shadow-overlay)] ${
+        compact ? "bottom-full left-2 mb-2 w-56" : "inset-x-2 bottom-full mb-2"
+      }`}
+    >
+      <p className="text-xs font-semibold text-foreground">
+        {t(language, "nav.enginePopover")}
+      </p>
+      <div className="mt-2 space-y-1.5 text-xs text-muted-foreground">
+        <p className="flex justify-between gap-3">
+          <span>{t(language, "nav.cpu")}</span>
+          <span className="font-mono tabular-nums text-foreground">
+            {telemetry?.engine_cpu != null ? `${Math.round(telemetry.engine_cpu * 100)}%` : "–"}
+          </span>
+        </p>
+        <p className="flex justify-between gap-3">
+          <span>{t(language, "nav.ram")}</span>
+          <span className="font-mono tabular-nums text-foreground">
+            {telemetry?.engine_ram_used ? formatBytes(telemetry.engine_ram_used) : "–"}
+          </span>
+        </p>
+        <p className="flex justify-between gap-3">
+          <span>{t(language, "nav.displays")}</span>
+          <span className="font-mono tabular-nums text-foreground">{displayCount}</span>
+        </p>
+        <p className="text-muted-foreground">
+          {daemonRunning
+            ? displayCount === 1
+              ? t(language, "nav.activeDisplay")
+              : `${displayCount} ${t(language, "nav.activeDisplays")}`
+            : t(language, "nav.startDaemon")}
+        </p>
+      </div>
+      <div className="mt-3 flex items-center gap-1.5">
+        <IconButton
+          size="sm"
+          variant="secondary"
+          label={t(language, "nav.reconnectAria")}
+          disabled={reconnecting}
+          onClick={() => {
+            onReconnect();
+          }}
+        >
+          <IconRefresh size={13} className={reconnecting ? "animate-spin" : ""} />
+        </IconButton>
+        {onRestart ? (
+          <button
+            type="button"
+            onClick={() => {
+              onRestart();
+              setEngineOpen(false);
+            }}
+            className="min-h-8 min-w-0 flex-1 rounded-[var(--radius-sm)] border border-border bg-surface-1 px-2 py-1.5 text-xs font-medium leading-tight break-words whitespace-normal text-foreground hover:bg-surface-3"
+          >
+            {t(language, "nav.restart")}
+          </button>
+        ) : null}
+        {onViewEngineDetails ? (
+          <button
+            type="button"
+            onClick={() => {
+              onViewEngineDetails();
+              setEngineOpen(false);
+            }}
+            className="min-h-8 min-w-0 flex-1 rounded-[var(--radius-sm)] bg-primary px-2 py-1.5 text-xs font-medium leading-tight break-words whitespace-normal text-primary-foreground hover:bg-primary-hover"
+          >
+            {t(language, "nav.viewDetails")}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
 
   const railBody = (isMobileDrawer: boolean) => {
     const compact = collapsed && !isMobileDrawer;
     return (
-      <div className="glass-chrome flex h-full flex-col justify-between text-sidebar-foreground select-none">
-        <div>
+      <div className="flex h-full flex-col justify-between bg-sidebar text-sidebar-foreground select-none">
+        <div className="min-w-0">
           <div
-            className={`flex h-[52px] items-center ${
-              compact ? "justify-center px-2" : "justify-between px-4"
+            className={`flex h-14 items-center ${
+              compact ? "justify-center px-2" : "justify-between gap-2 px-4"
             }`}
           >
             <button
@@ -141,257 +222,182 @@ export function Sidebar({
                 if (isMobileDrawer) onCloseMobile();
               }}
               aria-label={t(language, "nav.home")}
-              className="flex items-center gap-2.5 rounded-[var(--radius-sm)] py-1 text-left transition-opacity hover:opacity-90"
+              className="flex min-w-0 items-center gap-2.5 rounded-[var(--radius-sm)] py-1 text-left transition-colors hover:bg-surface-2"
             >
-              <img src="/icon-128.png" alt="" width={28} height={28} className="rounded-md" />
+              <FurisMark size={28} className="shrink-0" />
               {!compact ? (
-                <div className="min-w-0 leading-tight">
-                  <span className="block text-sm font-semibold tracking-tight text-foreground">
+                <span className="flex min-w-0 flex-col leading-tight">
+                  <span className="truncate font-display text-[17px] font-semibold tracking-[-0.01em] text-foreground">
                     Furis
                   </span>
-                  <span className="block text-xs text-muted-foreground">
+                  <span className="truncate text-xs text-muted-foreground">
                     {t(language, "nav.studio")}
                   </span>
-                </div>
+                </span>
               ) : null}
             </button>
 
             {isMobileDrawer ? (
-              <button
-                type="button"
-                aria-label={t(language, "nav.closeNav")}
+              <IconButton
+                size="sm"
+                label={t(language, "nav.closeNav")}
                 onClick={onCloseMobile}
-                className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground hover:bg-surface-2 hover:text-foreground"
               >
                 <IconClose size={16} />
-              </button>
+              </IconButton>
             ) : !compact ? (
-              <button
-                type="button"
-                aria-label={t(language, "nav.collapse")}
+              <IconButton
+                size="sm"
+                label={t(language, "nav.collapse")}
                 aria-expanded={!collapsed}
                 onClick={onToggleCollapse}
-                className="hidden size-7 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground hover:bg-surface-2 hover:text-foreground md:flex"
-                title={t(language, "nav.collapse")}
               >
                 <IconChevronLeft size={15} />
-              </button>
+              </IconButton>
             ) : null}
           </div>
 
           {compact ? (
-            <div className="flex justify-center pt-2">
-              <button
-                type="button"
-                aria-label={t(language, "nav.expand")}
+            <div className="flex justify-center pt-1">
+              <IconButton
+                size="sm"
+                label={t(language, "nav.expand")}
                 aria-expanded={!collapsed}
                 onClick={onToggleCollapse}
-                className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground hover:bg-surface-2 hover:text-foreground"
-                title={t(language, "nav.expand")}
               >
                 <IconChevronRight size={15} />
-              </button>
+              </IconButton>
             </div>
           ) : null}
 
-          <nav aria-label={t(language, "nav.mainNav")} className="space-y-4 px-2.5 py-4">
-            {groups.map((group) => (
-              <div key={group.label}>
-                {!compact ? (
-                  <p className="mb-1.5 px-2.5 text-xs font-medium tracking-[0.06em] text-muted-foreground uppercase">
-                    {group.label}
-                  </p>
-                ) : null}
-                <ul className="space-y-0.5">
-                  {group.items.map((item) => {
-                    const active = page === item.id;
-                    return (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          aria-current={active ? "page" : undefined}
-                          aria-label={compact ? item.label : undefined}
-                          title={compact ? item.label : undefined}
-                          onClick={() => {
-                            onSelectPage(item.id);
-                            if (isMobileDrawer) onCloseMobile();
-                          }}
-                                                      className={`group relative flex w-full items-center rounded-[var(--radius-md)] bg-transparent text-sm transition-[background-color,color] duration-[var(--dur-base)] ${
-                            compact
-                              ? "justify-center py-2.5"
-                              : "justify-between px-3 py-2"
-                          } ${
-                            active
-                              ? "bg-primary-tint font-semibold text-primary-ink"
-                              : "font-medium text-sidebar-foreground/80 hover:bg-surface-2 hover:text-foreground"
-                          }`}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={`absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r-full transition-opacity duration-[var(--dur-fast)] ${
-                              active ? "bg-primary opacity-100" : "opacity-0"
-                            }`}
-                          />
-                          <span className="flex items-center gap-2.5">
-                            {pageIcon(item.id)}
-                            {!compact ? <span>{item.label}</span> : null}
-                          </span>
-                          {!compact && (item.badge || item.activeDot) ? (
-                            <span className="flex items-center gap-1.5">
-                              {item.activeDot ? (
-                                <span
-                                  aria-hidden="true"
-                                  className="size-1.5 rounded-full bg-success"
-                                />
-                              ) : null}
-                              {item.badge ? (
-                                <span className="tabular-nums text-xs font-medium text-muted-foreground">
-                                  {item.badge}
-                                </span>
-                              ) : null}
+          <nav aria-label={t(language, "nav.mainNav")} className="px-2.5 py-3">
+            <ul className="space-y-0.5">
+              {items.map((item) => {
+                const active = page === item.id;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      aria-current={active ? "page" : undefined}
+                      aria-label={compact ? item.label : undefined}
+                      title={item.label}
+                      onClick={() => {
+                        onSelectPage(item.id);
+                        if (isMobileDrawer) onCloseMobile();
+                      }}
+                      className={`group relative flex w-full items-center rounded-[var(--radius-md)] text-[13.5px] font-medium transition-[background-color,color] duration-[var(--dur-fast)] ease-[var(--ease-out)] ${
+                        compact ? "justify-center px-2 py-2.5" : "justify-between gap-2 px-3 py-2.5"
+                      } ${
+                        active
+                          ? "bg-surface-3 text-foreground"
+                          : "text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full bg-primary transition-opacity duration-[var(--dur-fast)] ${
+                          active ? "opacity-100" : "opacity-0"
+                        }`}
+                      />
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex shrink-0 items-center justify-center">
+                          {item.icon}
+                        </span>
+                        {!compact ? <span className="truncate">{item.label}</span> : null}
+                      </span>
+                      {!compact && (item.badge || item.activeDot) ? (
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {item.activeDot ? (
+                            <span
+                              aria-hidden="true"
+                              className="size-1.5 rounded-full bg-success"
+                            />
+                          ) : null}
+                          {item.badge ? (
+                            <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                              {item.badge}
                             </span>
                           ) : null}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </nav>
         </div>
 
         <div className="space-y-2 p-2.5">
           {compact ? (
             <div className="flex flex-col items-center gap-1.5">
-              <button
-                type="button"
-                aria-label={daemonRunning ? t(language, "nav.engineConnected") : t(language, "nav.reconnectEngine")}
-                title={daemonRunning ? t(language, "nav.engineConnected") : t(language, "nav.reconnectEngine")}
-                onClick={onReconnect}
-                disabled={reconnecting}
-                className="flex size-9 items-center justify-center rounded-[var(--radius-md)] border border-border bg-card hover:bg-surface-2"
-              >
-                <span
-                  aria-hidden="true"
-                  className={`size-2 rounded-full ${
-                    daemonRunning ? "bg-success" : "bg-destructive"
-                  }`}
-                />
-              </button>
-              <button
-                type="button"
-                aria-label={themeLabel}
-                title={themeLabel}
-                onClick={onCycleTheme}
-                className="flex size-9 items-center justify-center rounded-[var(--radius-md)] text-muted-foreground hover:bg-surface-2 hover:text-foreground"
-              >
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setEngineOpen((v) => !v)}
+                  aria-expanded={engineOpen}
+                  aria-label={`${t(language, "nav.enginePopover")}: ${engineLabel}`}
+                  title={engineLabel}
+                  className="flex size-9 items-center justify-center rounded-[var(--radius-md)] border border-border bg-surface-1 transition-colors hover:bg-surface-2"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`size-2 rounded-full ${
+                      daemonRunning ? "bg-success" : "bg-destructive"
+                    }`}
+                  />
+                </button>
+                {engineOpen ? enginePopover(true) : null}
+              </div>
+              <IconButton size="sm" label={themeLabel} onClick={onCycleTheme}>
                 {themeIcon}
-              </button>
-              <button
-                type="button"
-                aria-label={t(language, "nav.shortcut")}
-                title={t(language, "nav.shortcut")}
+              </IconButton>
+              <IconButton
+                size="sm"
+                label={t(language, "nav.shortcut")}
                 onClick={onOpenShortcuts}
-                className="flex size-9 items-center justify-center rounded-[var(--radius-md)] text-muted-foreground hover:bg-surface-2 hover:text-foreground"
               >
                 <IconKeyboard size={16} />
-              </button>
+              </IconButton>
             </div>
           ) : (
             <>
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => { setEngineOpen((v) => !v); setGlassOpen(false); }}
+                  onClick={() => setEngineOpen((v) => !v)}
                   aria-expanded={engineOpen}
-                  aria-label={t(language, "nav.engineUsage")}
-                  className="glass-panel w-full rounded-[var(--radius-md)] border px-3 py-2.5 text-left transition-colors hover:bg-surface-2"
+                  aria-label={`${t(language, "nav.enginePopover")}: ${engineLabel}`}
+                  title={t(language, "nav.enginePopover")}
+                  className="flex w-full items-center gap-2 rounded-[var(--radius-md)] px-2.5 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
                 >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-xs font-medium text-foreground">
-                      <span aria-hidden="true" className={`size-2 rounded-full ${daemonRunning ? "bg-success" : "bg-destructive"}`} />
-                      {daemonRunning ? t(language, "nav.engineReady") : t(language, "nav.engineOffline")}
+                  <span
+                    aria-hidden="true"
+                    className={`size-2 shrink-0 rounded-full ${
+                      daemonRunning ? "bg-success" : "bg-destructive"
+                    }`}
+                  />
+                  <span className="truncate">{engineLabel}</span>
+                  {telemetry?.engine_cpu != null ? (
+                    <span className="ml-auto shrink-0 font-mono text-[11.5px] tabular-nums text-faint-foreground">
+                      {Math.round(telemetry.engine_cpu * 100)}%
                     </span>
-                    <span className="tabular-nums text-xs text-muted-foreground">
-                      {telemetry?.engine_cpu != null ? `CPU ${Math.round(telemetry.engine_cpu * 100)}%` : ""}
-                    </span>
-                  </span>
-                  <span className="mt-1 block tabular-nums text-xs text-muted-foreground">
-                    {daemonRunning
-                      ? displayCount === 1
-                        ? t(language, "nav.activeDisplay")
-                        : `${displayCount} ${t(language, "nav.activeDisplays")}`
-                      : t(language, "nav.startDaemon")}
-                  </span>
+                  ) : null}
                 </button>
-                {engineOpen ? (
-                  <div className="glass-overlay absolute inset-x-2 bottom-full z-30 mb-2 w-auto rounded-[var(--radius-md)] border p-3 shadow-[var(--shadow-overlay)]">
-                    <p className="text-xs font-semibold text-foreground">{t(language, "nav.engineUsage")}</p>
-                    <div className="mt-2 space-y-1.5 text-xs text-muted-foreground">
-                      <p className="flex justify-between"><span>{t(language, "nav.cpu")}</span><span className="tabular-nums text-foreground">{telemetry?.engine_cpu != null ? `${Math.round(telemetry.engine_cpu * 100)}%` : "–"}</span></p>
-                      <p className="flex justify-between"><span>{t(language, "nav.ram")}</span><span className="tabular-nums text-foreground">{telemetry?.engine_ram_used ? formatBytes(telemetry.engine_ram_used) : "–"}</span></p>
-                    </div>
-                    <div className="mt-3 flex items-center gap-1.5">
-                      <button type="button" disabled={reconnecting} onClick={() => { onReconnect(); }} aria-label={t(language, "nav.reconnectAria")} title={t(language, "nav.ensureDaemon")} className="inline-flex size-7 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-45">
-                        <IconRefresh size={13} className={reconnecting ? "animate-spin" : ""} />
-                      </button>
-                      {onRestart ? (
-                        <button type="button" onClick={() => { onRestart(); setEngineOpen(false); }} className="flex-1 rounded-[var(--radius-sm)] border border-border bg-surface-1 px-2 py-1.5 text-xs font-medium text-foreground hover:bg-surface-2">{t(language, "nav.restart")}</button>
-                      ) : null}
-                      {onViewEngineDetails ? (
-                        <button type="button" onClick={() => { onViewEngineDetails(); setEngineOpen(false); }} className="flex-1 rounded-[var(--radius-sm)] bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary-hover">{t(language, "nav.viewDetails")}</button>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => { setGlassOpen((v) => !v); setEngineOpen(false); }}
-                  aria-expanded={glassOpen}
-                  aria-label={t(language, "nav.glass")}
-                  className="flex w-full items-center gap-2 rounded-[var(--radius-md)] px-2.5 py-2 text-xs font-medium text-muted-foreground hover:bg-surface-2 hover:text-foreground"
-                >
-                  <IconPalette size={16} />
-                  <span className="truncate">{t(language, "nav.glass")}</span>
-                  <span aria-hidden="true" className="ml-auto size-2.5 shrink-0 rounded-full border border-white/40" style={{ background: GLASS_PRESETS[settings?.glassPreset ?? 4]?.accent ?? "#E2E8F0" }} />
-                </button>
-                {glassOpen && settings && onGlassChange ? (
-                  <div className="glass-overlay absolute inset-x-2 bottom-full z-30 mb-2 w-auto rounded-[var(--radius-md)] border p-3 shadow-[var(--shadow-overlay)]">
-                    <p className="text-xs font-semibold text-foreground">{t(language, "nav.glass")}</p>
-                    <div className="mt-2 grid grid-cols-5 gap-1.5">
-                      {GLASS_PRESETS.map((preset, idx) => (
-                        <button key={preset.name} type="button" onClick={() => onGlassChange(idx, preset.alpha)} aria-pressed={settings.glassPreset === idx} title={preset.name} aria-label={preset.name} className={`size-8 rounded-full border-2 transition-transform hover:scale-105 ${settings.glassPreset === idx ? "border-white ring-2 ring-primary" : "border-white/30"}`} style={{ background: preset.accent }} />
-                      ))}
-                    </div>
-                    <label className="mt-3 block text-xs font-medium text-muted-foreground">{t(language, "nav.glassOpacity")}</label>
-                    <input type="range" aria-label={t(language, "nav.glassOpacity")} min={0.15} max={0.85} step={0.01} value={settings.glassOpacity} onChange={(e) => onGlassChange(settings.glassPreset, Number(e.currentTarget.value))} className="mt-1 w-full accent-primary" />
-                    <p className="mt-0.5 text-right tabular-nums text-xs text-muted-foreground">{Math.round(settings.glassOpacity * 100)}%</p>
-                  </div>
-                ) : null}
+                {engineOpen ? enginePopover(false) : null}
               </div>
 
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={onCycleTheme}
-                  className="flex flex-1 items-center gap-2 rounded-[var(--radius-md)] px-2.5 py-2 text-xs font-medium text-muted-foreground hover:bg-surface-2 hover:text-foreground"
-                >
+                <IconButton size="sm" label={themeLabel} onClick={onCycleTheme}>
                   {themeIcon}
-                  <span className="truncate">{themeLabel}</span>
-                </button>
-                <button
-                  type="button"
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  label={t(language, "nav.shortcut")}
                   onClick={onOpenShortcuts}
-                  aria-label={t(language, "nav.shortcut")}
-                  title={t(language, "nav.shortcut")}
-                  className="flex size-8 items-center justify-center rounded-[var(--radius-md)] text-muted-foreground hover:bg-surface-2 hover:text-foreground"
                 >
                   <IconKeyboard size={16} />
-                </button>
+                </IconButton>
               </div>
             </>
           )}
@@ -403,17 +409,17 @@ export function Sidebar({
   return (
     <>
       <aside
-        style={{ width: collapsed ? "var(--sidebar-w-collapsed)" : "var(--sidebar-w)" }}
-        className="hidden shrink-0 md:block"
+        style={{ width: collapsed ? "var(--rail-w-collapsed)" : "var(--rail-w)" }}
+        className="hidden min-[900px]:block shrink-0 border-r border-border"
       >
         {railBody(false)}
       </aside>
 
       {mobileOpen ? (
-        <div className="fixed inset-0 z-50 flex md:hidden">
+        <div className="fixed inset-0 z-50 flex min-[900px]:hidden">
           <div
             aria-hidden="true"
-            className="fixed inset-0 bg-black/50"
+            className="fixed inset-0 bg-[var(--scrim)]"
             onClick={onCloseMobile}
           />
           <aside
@@ -421,7 +427,7 @@ export function Sidebar({
             role="dialog"
             aria-modal="true"
             aria-label={t(language, "nav.drawer")}
-            className="glass-overlay relative z-10 w-64 max-w-[80vw] shadow-[var(--shadow-overlay)]"
+            className="drawer-in relative z-10 w-64 max-w-[80vw] border-r border-border bg-sidebar shadow-[var(--shadow-overlay)]"
           >
             {railBody(true)}
           </aside>

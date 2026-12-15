@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ManagerSettings, SavedWallpaper } from "../settings";
 import { kindLabel, wallpaperDisplayTitle } from "../types";
 import { libraryThumbnails } from "../api";
-import { useEffect } from "react";
 import {
   IconCheck,
   IconChevronDown,
@@ -14,9 +13,19 @@ import {
   IconPlus,
   IconShuffle,
   IconSkipNext,
+  IconStar,
   IconTrash,
 } from "./ui/Icons";
-import { Badge, Button, EmptyState, Switch } from "./ui/Primitives";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  IconButton,
+  SegmentedControl,
+  Switch,
+  type SegmentedOption,
+} from "./ui/Primitives";
 import { t } from "../i18n";
 
 interface PlaylistPanelProps {
@@ -39,6 +48,8 @@ const INTERVAL_PRESETS = [
   { label: "30m", seconds: 1800 },
 ];
 
+const CUSTOM_INTERVAL = "custom";
+
 function formatCountdown(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
@@ -57,7 +68,9 @@ export function PlaylistPanel({
   onGoToLibrary,
 }: PlaylistPanelProps) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const language = settings.language;
   const isCustomInterval = !INTERVAL_PRESETS.some((p) => p.seconds === settings.playlistSeconds);
   useEffect(() => {
     const paths = settings.playlist.map((i) => i.path).filter((p) => !thumbs[p]);
@@ -101,339 +114,428 @@ export function PlaylistPanel({
     patch({ playlist: next });
   }
 
+  function applyInterval(value: string) {
+    if (value === CUSTOM_INTERVAL) {
+      if (!isCustomInterval) patch({ playlistSeconds: 45, playlistMinutes: 1 });
+      return;
+    }
+    const preset = INTERVAL_PRESETS.find((p) => p.label === value);
+    if (!preset) return;
+    patch({
+      playlistSeconds: preset.seconds,
+      playlistMinutes: Math.max(1, Math.round(preset.seconds / 60)),
+    });
+  }
+
   const playlistPaths = new Set(settings.playlist.map((item) => item.path));
   const canAddCurrent =
     Boolean(current) &&
     current?.kind !== "directory" &&
     !playlistPaths.has(current?.path ?? "");
+  const addableFavorites = settings.favorites.filter(
+    (item) => item.kind !== "directory" && !playlistPaths.has(item.path),
+  );
+  const intervalOptions: SegmentedOption<string>[] = [
+    ...INTERVAL_PRESETS.map((preset) => ({ value: preset.label, label: preset.label })),
+    { value: CUSTOM_INTERVAL, label: t(language, "playlist.custom") },
+  ];
+  const intervalValue = isCustomInterval
+    ? CUSTOM_INTERVAL
+    : (INTERVAL_PRESETS.find((p) => p.seconds === settings.playlistSeconds)?.label ?? CUSTOM_INTERVAL);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 pb-8">
-      {/* Scheduler controls */}
-      <section className="glass-panel rounded-[var(--radius-lg)] border p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-foreground">{t(settings.language, "playlist.schedule")}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {t(settings.language, "playlist.scheduleHint")}
-            </p>
-          </div>
-          {settings.playlistEnabled && countdownSeconds !== null ? (
-            <Badge tone="success" dot>
-              <span className="tabular-nums">{t(settings.language, "playlist.nextIn")} {formatCountdown(countdownSeconds)}</span>
-            </Badge>
-          ) : (
-            <Badge tone="neutral">{t(settings.language, "playlist.manual")}</Badge>
-          )}
-        </div>
-
-        <div className="mt-4 divide-y divide-border">
-          <Switch
-            label={t(settings.language, "playlist.rotate")}
-            description={t(settings.language, "playlist.rotateHint")}
-            checked={settings.playlistEnabled}
-            onChange={(playlistEnabled) => patch({ playlistEnabled })}
-          />
-          <Switch
-            label={t(settings.language, "playlist.shuffle")}
-            description={t(settings.language, "playlist.shuffleHint")}
-            checked={settings.shufflePlaylist}
-            onChange={(shufflePlaylist) => patch({ shufflePlaylist })}
-          />
-        </div>
-
-        <div className="mt-4 border-t border-border pt-4">
-          <span className="block text-xs font-medium text-muted-foreground">
-            {t(settings.language, "playlist.interval")}
-          </span>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={t(settings.language, "playlist.interval")}>
-            {INTERVAL_PRESETS.map((preset) => {
-              const active = !isCustomInterval && settings.playlistSeconds === preset.seconds;
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() =>
-                    patch({
-                      playlistSeconds: preset.seconds,
-                      playlistMinutes: Math.max(1, Math.round(preset.seconds / 60)),
-                    })
-                  }
-                  className={`h-8 rounded-[var(--radius-sm)] border px-2.5 tabular-nums text-xs font-medium transition-colors ${
-                    active
-                      ? "border-primary bg-primary-tint text-primary-ink"
-                      : "border-border bg-surface-1/70 text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              aria-pressed={isCustomInterval}
-              onClick={() => {
-                if (!isCustomInterval) patch({ playlistSeconds: 45, playlistMinutes: 1 });
-              }}
-              className={`h-8 rounded-[var(--radius-sm)] border px-2.5 text-xs font-medium transition-colors ${
-                isCustomInterval
-                  ? "border-primary bg-primary-tint text-primary-ink"
-                  : "border-border bg-surface-1/70 text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {t(settings.language, "playlist.custom")}
-            </button>
-            {isCustomInterval ? (
-              <span className="inline-flex items-center gap-1.5">
-                <input
-                  id="playlist-seconds"
-                  aria-label={t(settings.language, "playlist.seconds")}
-                  inputMode="numeric"
-                  min={5}
-                  value={settings.playlistSeconds}
-                  onChange={(event) => {
-                    const parsed = Number(event.currentTarget.value);
-                    const seconds = Number.isFinite(parsed) && parsed >= 5 ? Math.floor(parsed) : 5;
-                    patch({
-                      playlistSeconds: seconds,
-                      playlistMinutes: Math.max(1, Math.round(seconds / 60)),
-                    });
-                  }}
-                  className="h-8 w-20 rounded-[var(--radius-sm)] border border-border bg-input px-2.5 tabular-nums font-mono text-xs text-foreground"
-                />
-                <span className="text-xs text-muted-foreground">{t(settings.language, "playlist.seconds")}</span>
+    <div className="mx-auto w-full max-w-5xl pb-8">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-6">
+        {/* Queue */}
+        <section className="min-w-0 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[15px] font-semibold text-foreground">
+              {t(language, "playlist.queue")}{" "}
+              <span className="font-mono text-xs font-normal tabular-nums text-muted-foreground">
+                ({settings.playlist.length})
               </span>
-            ) : null}
+            </h2>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!canAddCurrent}
+                onClick={() => current && enqueue(current)}
+              >
+                <IconPlus size={14} />
+                <span>{t(language, "playlist.addSelected")}</span>
+              </Button>
+              {settings.playlist.length > 0 ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => patch({ playlist: [], playlistEnabled: false })}
+                >
+                  <IconTrash size={14} />
+                  <span>{t(language, "playlist.clearQueue")}</span>
+                </Button>
+              ) : null}
+            </div>
           </div>
-        </div>
-      </section>
 
-      {/* Queue section */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-foreground">{t(settings.language, "playlist.queue")}{" "}
-            <span className="tabular-nums text-muted-foreground">({settings.playlist.length})</span>
-          </h2>
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!canAddCurrent}
-              onClick={() => current && enqueue(current)}
-            >
-              <IconPlus size={14} />
-              <span>{t(settings.language, "playlist.addSelected")}</span>
-            </Button>
+          {settings.playlist.length === 0 ? (
+            <div className="rounded-[var(--radius-lg)] border border-border bg-surface-1">
+              <EmptyState
+                icon={<IconPlaylist size={20} />}
+                title={t(language, "playlist.emptyTitle")}
+                description={t(language, "playlist.emptyHint")}
+                action={
+                  <>
+                    {onGoToLibrary ? (
+                      <Button variant="primary" size="sm" onClick={onGoToLibrary}>
+                        <IconPlus size={14} />
+                        <span>{t(language, "playlist.addFromLibrary")}</span>
+                      </Button>
+                    ) : null}
+                    {addableFavorites.length > 0 ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          patch({ playlist: [...settings.playlist, ...addableFavorites] })
+                        }
+                      >
+                        <IconStar size={14} />
+                        <span>{t(language, "playlist.addFavorites")}</span>
+                      </Button>
+                    ) : null}
+                  </>
+                }
+              />
+            </div>
+          ) : (
+            <ol className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface-1">
+              {settings.playlist.map((item, index) => {
+                const isPlaying = activePath === item.path;
+                const displayTitle = wallpaperDisplayTitle(item.title);
+                const isDragTarget = dragIndex !== null && dragIndex !== index && dragOverIndex === index;
+                return (
+                  <li
+                    key={item.path}
+                    draggable
+                    onDragStart={(e) => {
+                      setDragIndex(index);
+                      e.dataTransfer.effectAllowed = "move";
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      if (dragIndex !== null && dragIndex !== index) setDragOverIndex(index);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragIndex === null || dragIndex === index) {
+                        setDragIndex(null);
+                        setDragOverIndex(null);
+                        return;
+                      }
+                      const next = settings.playlist.slice();
+                      const [moved] = next.splice(dragIndex, 1);
+                      next.splice(index, 0, moved!);
+                      patch({ playlist: next });
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    className={`relative flex items-center gap-2.5 border-b border-border px-3 py-2 transition-colors last:border-b-0 ${
+                      isPlaying ? "bg-surface-3" : "hover:bg-surface-2/60"
+                    } ${dragIndex === index ? "opacity-50" : ""} ${
+                      isDragTarget ? "bg-primary-tint ring-1 ring-inset ring-primary/40" : ""
+                    }`}
+                  >
+                    {isPlaying ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-0 left-0 w-[3px] bg-primary"
+                      />
+                    ) : null}
+                    <span
+                      className="shrink-0 cursor-grab text-faint-foreground active:cursor-grabbing"
+                      aria-hidden="true"
+                      title={t(language, "playlist.dragHint")}
+                    >
+                      <IconGrip size={16} />
+                    </span>
+                    <span className="w-5 shrink-0 font-mono text-[11.5px] tabular-nums text-muted-foreground">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    {thumbs[item.path] ? (
+                      <img
+                        src={thumbs[item.path]}
+                        alt=""
+                        width={56}
+                        height={36}
+                        className="h-9 w-14 shrink-0 rounded-[var(--radius-sm)] border border-border object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-9 w-14 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-border bg-surface-2 text-muted-foreground">
+                        <IconKind kind={item.kind} size={15} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <p
+                          className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
+                          title={displayTitle}
+                        >
+                          {displayTitle}
+                        </p>
+                        {isPlaying ? (
+                          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-success/30 bg-surface-1 px-2 py-0.5 text-[11.5px] font-medium leading-[1.3] text-success">
+                            <span
+                              aria-hidden="true"
+                              className="size-1.5 shrink-0 rounded-full bg-current"
+                            />
+                            {t(language, "playlist.active")}
+                          </span>
+                        ) : null}
+                        {isPlaying && countdownSeconds !== null ? (
+                          <span className="inline-flex shrink-0 rounded-full bg-surface-1 p-0.5">
+                            <Badge
+                              tone={settings.playlistEnabled ? "accent" : "neutral"}
+                              className="font-mono tabular-nums"
+                            >
+                              {formatCountdown(countdownSeconds)}
+                            </Badge>
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground" title={item.path}>
+                        {kindLabel(item.kind, language)}
+                        <span className="text-faint-foreground"> · </span>
+                        <span className="font-mono text-[11.5px]">{item.path}</span>
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <IconButton
+                        size="sm"
+                        disabled={pending}
+                        label={`${t(language, "playlist.play")} ${displayTitle}`}
+                        onClick={() => onPlay(item)}
+                      >
+                        <IconPlay size={13} />
+                      </IconButton>
+                      <IconButton
+                        size="sm"
+                        label={t(language, "playlist.moveUp", { title: item.title })}
+                        disabled={index === 0}
+                        onClick={() => move(index, -1)}
+                      >
+                        <IconChevronUp size={15} />
+                      </IconButton>
+                      <IconButton
+                        size="sm"
+                        label={t(language, "playlist.moveDown", { title: item.title })}
+                        disabled={index === settings.playlist.length - 1}
+                        onClick={() => move(index, 1)}
+                      >
+                        <IconChevronDown size={15} />
+                      </IconButton>
+                      <button
+                        type="button"
+                        aria-label={t(language, "playlist.removeItem", { title: item.title })}
+                        title={t(language, "playlist.removeItem", { title: item.title })}
+                        onClick={() => removeAt(index)}
+                        className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-muted-foreground transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:bg-destructive-tint hover:text-destructive"
+                      >
+                        <IconTrash size={14} />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </section>
+
+        {/* Rotation column */}
+        <aside className="flex min-w-0 flex-col gap-4">
+          <section className="rounded-[var(--radius-lg)] border border-border bg-surface-1 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[15px] font-semibold text-foreground">
+                {t(language, "playlist.rotation")}
+              </h2>
+              {settings.playlistEnabled && countdownSeconds !== null ? (
+                <Badge tone="accent" dot>
+                  <span>{t(language, "playlist.nextIn")}</span>
+                  <span className="font-mono tabular-nums">{formatCountdown(countdownSeconds)}</span>
+                </Badge>
+              ) : (
+                <Badge tone="neutral">{t(language, "playlist.manual")}</Badge>
+              )}
+            </div>
+
+            <div className="mt-3 space-y-2">
+              <Switch
+                label={t(language, "playlist.rotate")}
+                description={t(language, "playlist.rotateHint")}
+                checked={settings.playlistEnabled}
+                onChange={(playlistEnabled) => patch({ playlistEnabled })}
+              />
+              <Switch
+                label={t(language, "playlist.shuffle")}
+                description={t(language, "playlist.shuffleHint")}
+                checked={settings.shufflePlaylist}
+                onChange={(shufflePlaylist) => patch({ shufflePlaylist })}
+              />
+            </div>
+
+            <div className="mt-3 border-t border-border pt-3">
+              <span className="block text-xs font-medium text-muted-foreground">
+                {t(language, "playlist.interval")}
+              </span>
+              <div className="mt-2">
+                <SegmentedControl
+                  options={intervalOptions}
+                  value={intervalValue}
+                  onChange={applyInterval}
+                  ariaLabel={t(language, "playlist.interval")}
+                />
+              </div>
+              {isCustomInterval ? (
+                <div className="mt-2 w-24">
+                  <Field id="playlist-seconds" label={t(language, "playlist.seconds")}>
+                    <input
+                      id="playlist-seconds"
+                      aria-label={t(language, "playlist.seconds")}
+                      inputMode="numeric"
+                      min={5}
+                      value={settings.playlistSeconds}
+                      onChange={(event) => {
+                        const parsed = Number(event.currentTarget.value);
+                        const seconds = Number.isFinite(parsed) && parsed >= 5 ? Math.floor(parsed) : 5;
+                        patch({
+                          playlistSeconds: seconds,
+                          playlistMinutes: Math.max(1, Math.round(seconds / 60)),
+                        });
+                      }}
+                      className="h-8 w-full rounded-[var(--radius-sm)] border border-border bg-input px-2.5 font-mono text-xs tabular-nums text-foreground"
+                    />
+                  </Field>
+                </div>
+              ) : null}
+            </div>
+
             <Button
               variant="primary"
-              size="sm"
+              size="md"
+              className="mt-4 w-full"
               disabled={pending || settings.playlist.length < 2}
-              className="disabled:cursor-not-allowed disabled:opacity-40"
               onClick={onNext}
             >
-              {settings.shufflePlaylist ? <IconShuffle size={14} /> : <IconSkipNext size={14} />}
-              <span>{t(settings.language, "playlist.next")}</span>
+              {settings.shufflePlaylist ? <IconShuffle size={15} /> : <IconSkipNext size={15} />}
+              <span>{t(language, "playlist.next")}</span>
             </Button>
-            {settings.playlist.length > 0 ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => patch({ playlist: [], playlistEnabled: false })}
-              >{t(settings.language, "playlist.clearQueue")}</Button>
-            ) : null}
-          </div>
-        </div>
+          </section>
 
-        {settings.playlist.length === 0 ? (
-          <EmptyState
-            icon={<IconPlaylist size={20} />}
-            title={t(settings.language, "playlist.emptyTitle")}
-            description={t(settings.language, "playlist.emptyHint")}
-            action={
-              onGoToLibrary ? (
-                <Button variant="primary" size="sm" onClick={onGoToLibrary}>
-                  <IconPlus size={14} />
-                  <span>{t(settings.language, "playlist.addFromLibrary")}</span>
+          {settings.favorites.length > 0 ? (
+            <section className="rounded-[var(--radius-lg)] border border-border bg-surface-1 p-4">
+              <h3 className="text-[13px] font-semibold text-foreground">
+                {t(language, "playlist.favorites")}
+              </h3>
+              <ul className="mt-2 divide-y divide-border">
+                {settings.favorites.map((item) => {
+                  const queued = playlistPaths.has(item.path);
+                  return (
+                    <li key={item.path} className="flex items-center gap-2.5 py-2">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-surface-2 text-muted-foreground">
+                        <IconKind kind={item.kind} size={15} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className="truncate text-[13px] font-medium text-foreground"
+                          title={item.title}
+                        >
+                          {item.title}
+                        </p>
+                        <p className="truncate text-[11.5px] text-muted-foreground">
+                          {kindLabel(item.kind, language)}
+                        </p>
+                      </div>
+                      <IconButton
+                        size="sm"
+                        disabled={queued}
+                        label={
+                          queued
+                            ? t(language, "playlist.inQueue", { title: item.title })
+                            : t(language, "playlist.addToQueue", { title: item.title })
+                        }
+                        onClick={() => enqueue(item)}
+                      >
+                        {queued ? <IconCheck size={14} /> : <IconPlus size={14} />}
+                      </IconButton>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
+
+          {settings.recent.length > 0 ? (
+            <section className="rounded-[var(--radius-lg)] border border-border bg-surface-1 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[13px] font-semibold text-foreground">
+                  {t(language, "playlist.recent")}
+                </h3>
+                <Button variant="ghost" size="sm" onClick={() => patch({ recent: [] })}>
+                  {t(language, "playlist.clearHistory")}
                 </Button>
-              ) : undefined
-            }
-          />
-        ) : (
-          <ol className="glass-panel divide-y divide-border overflow-hidden rounded-[var(--radius-lg)] border">
-            {settings.playlist.map((item, index) => {
-              const isPlaying = activePath === item.path;
-              return (
-                <li
-                  key={item.path}
-                  draggable
-                  onDragStart={(e) => { setDragIndex(index); e.dataTransfer.effectAllowed = "move"; }}
-                  onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragIndex === null || dragIndex === index) { setDragIndex(null); return; }
-                    const next = settings.playlist.slice();
-                    const [moved] = next.splice(dragIndex, 1);
-                    next.splice(index, 0, moved!);
-                    patch({ playlist: next });
-                    setDragIndex(null);
-                  }}
-                  onDragEnd={() => setDragIndex(null)}
-                  className={`flex items-center gap-3 px-4 py-3 transition-colors ${
-                    isPlaying ? "bg-primary-tint/50" : "hover:bg-surface-2/40"
-                  } ${dragIndex === index ? "opacity-50" : ""}`}
-                >
-                  <span className="cursor-grab text-muted-foreground active:cursor-grabbing" aria-hidden="true" title={t(settings.language, "playlist.dragHint")}>
-                    <IconGrip size={16} />
-                  </span>
-                  <span className="w-6 shrink-0 tabular-nums font-mono text-xs text-muted-foreground">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  {thumbs[item.path] ? (
-                    <img src={thumbs[item.path]} alt="" width={64} height={36} className="h-9 w-16 shrink-0 rounded-[4px] object-cover" />
-                  ) : (
-                    <div className="flex h-9 w-16 shrink-0 items-center justify-center rounded-[4px] border border-border bg-surface-2/80 text-muted-foreground">
-                      <IconKind kind={item.kind} size={15} />
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-sm font-medium text-foreground">{wallpaperDisplayTitle(item.title)}</p>
-                      <Badge tone="neutral">{kindLabel(item.kind, settings.language)}</Badge>
-                      {isPlaying ? (
-                        <Badge tone="success" dot>{t(settings.language, "playlist.active")}</Badge>
-                      ) : null}
-                    </div>
-                    <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                      {item.path}
-                    </p>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={pending}
-                      onClick={() => onPlay(item)}
-                      aria-label={`Play ${item.title}`}
-                    >
-                      <IconPlay size={13} />
-                      <span className="hidden sm:inline">{t(settings.language, "playlist.play")}</span>
-                    </Button>
-                    <button
-                      type="button"
-                      aria-label={`Move ${item.title} up`}
-                      disabled={index === 0}
-                      onClick={() => move(index, -1)}
-                      className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-35"
-                    >
-                      <IconChevronUp size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Move ${item.title} down`}
-                      disabled={index === settings.playlist.length - 1}
-                      onClick={() => move(index, 1)}
-                      className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-35"
-                    >
-                      <IconChevronDown size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${item.title} from queue`}
-                      onClick={() => removeAt(index)}
-                      className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground hover:bg-destructive-tint hover:text-destructive"
-                    >
-                      <IconTrash size={14} />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-      </section>
-
-      {/* Quick-enqueue from Favorites */}
-      {settings.favorites.length > 0 ? (
-        <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-foreground">{t(settings.language, "playlist.favorites")}</h2>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {settings.favorites.map((item) => {
-              const queued = playlistPaths.has(item.path);
-              return (
-                <div
-                  key={item.path}
-                  className="glass-panel flex items-center gap-2.5 rounded-[var(--radius-md)] border px-3.5 py-2.5"
-                >
-                  <div className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-surface-2/80 text-muted-foreground">
-                    <IconKind kind={item.kind} size={15} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
-                    <p className="truncate text-xs text-muted-foreground">{kindLabel(item.kind, settings.language)}</p>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={queued}
-                    aria-label={queued ? `${item.title} in queue` : `Add ${item.title} to queue`}
-                    onClick={() => enqueue(item)}
-                  >
-                    {queued ? <IconCheck size={13} /> : <IconPlus size={13} />}
-                    <span>{queued ? t(settings.language, "playlist.queued") : t(settings.language, "playlist.queueAdd")}</span>
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
-
-      {/* Recent history */}
-      {settings.recent.length > 0 ? (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-foreground">{t(settings.language, "playlist.recent")}</h2>
-            <Button variant="ghost" size="sm" onClick={() => patch({ recent: [] })}>{t(settings.language, "playlist.clearHistory")}</Button>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {settings.recent.map((item) => {
-              const queued = playlistPaths.has(item.path);
-              return (
-                <div
-                  key={item.path}
-                  className="glass-panel flex items-center gap-2 rounded-[var(--radius-md)] border px-3 py-2"
-                >
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => onPlay(item)}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[var(--radius-sm)] py-0.5 text-left transition-colors hover:text-primary-ink disabled:opacity-50"
-                  >
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-surface-2/80 text-muted-foreground">
-                      <IconKind kind={item.kind} size={15} />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
-                      <p className="truncate text-xs text-muted-foreground">{kindLabel(item.kind, settings.language)}</p>
-                    </div>
-                  </button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={queued}
-                    aria-label={queued ? `${item.title} in queue` : `Queue ${item.title}`}
-                    onClick={() => enqueue(item)}
-                  >
-                    {queued ? <IconCheck size={13} /> : <IconPlus size={13} />}
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
+              </div>
+              <ul className="mt-2 divide-y divide-border">
+                {settings.recent.slice(0, 8).map((item) => {
+                  const queued = playlistPaths.has(item.path);
+                  return (
+                    <li key={item.path} className="flex items-center gap-1 py-1.5">
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() => onPlay(item)}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[var(--radius-sm)] px-1 py-1 text-left transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:bg-surface-2 disabled:opacity-50"
+                      >
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-surface-2 text-muted-foreground">
+                          <IconKind kind={item.kind} size={15} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className="block truncate text-[13px] font-medium text-foreground"
+                            title={item.title}
+                          >
+                            {item.title}
+                          </span>
+                          <span className="block truncate text-[11.5px] text-muted-foreground">
+                            {kindLabel(item.kind, language)}
+                          </span>
+                        </span>
+                      </button>
+                      <IconButton
+                        size="sm"
+                        disabled={queued}
+                        label={
+                          queued
+                            ? t(language, "playlist.inQueue", { title: item.title })
+                            : t(language, "playlist.addToQueue", { title: item.title })
+                        }
+                        onClick={() => enqueue(item)}
+                      >
+                        {queued ? <IconCheck size={14} /> : <IconPlus size={14} />}
+                      </IconButton>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
+        </aside>
+      </div>
     </div>
   );
 }

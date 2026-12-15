@@ -3,157 +3,202 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Furis Design System v3.0 Minimal — Aurora brand on neutral scales.
- * Depth comes from lightness steps, not shadows, borders or blur.
+ * Furis "Gallery OS" theme.
+ * Quiet, typographic surfaces: depth comes from tonal steps and hairlines,
+ * shadows are reserved for floating layers.
  */
 :root {
   color-scheme: light;
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Inter Variable", "Noto Sans Thai", "Leelawadee UI", system-ui, sans-serif;
-  --font-mono: "Cascadia Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
 
-  /* Neutrals — cool slate, hue 255 */
-  --background: #F6F7F9; --neutral-0:#FFFFFF; --neutral-50:#F6F7F9; --neutral-100:#EFF1F5; --neutral-150:#FFFFFF; --neutral-200:#F2F4F7; --neutral-300:#DCE0E7; --neutral-400:#C4CAD5; --neutral-500:#9AA2B1; --neutral-600:#5C6474; --neutral-700:#3D4452; --neutral-800:#1F242E; --neutral-900:#11141A;
-  --foreground: oklch(16.5% 0.016 255);
+  /* Typography — Anuphan covers Thai + Latin; Bricolage for display; JetBrains for data. */
+  --font-display: "Bricolage Grotesque Variable", "Anuphan Variable", sans-serif;
+  --font-sans: "Anuphan Variable", "Noto Sans Thai", "Leelawadee UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "Cascadia Mono", ui-monospace, monospace;
 
-  --surface-1: #FFFFFF;
-  --surface-2: #F2F4F7;
-  --surface-3: #EFF1F5;
+  /* Type scale */
+  --text-display: clamp(26px, 2.2vw, 32px);
+  --text-title: 19px;
+  --text-heading: 15px;
+  --text-body: 14px;
+  --text-small: 13px;
+  --text-caption: 12px;
+  --text-label: 11.5px;
+  --lh-display: 1.12;
+  --lh-title: 1.3;
+  --lh-heading: 1.4;
+  --lh-body: 1.55;
+  --lh-small: 1.5;
+  --lh-caption: 1.45;
+  --lh-label: 1.3;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --tracking-display: -0.02em;
+  --tracking-title: -0.01em;
+  --tracking-heading: -0.005em;
+  --tracking-body: 0;
+  --tracking-label: 0.01em;
 
-  --card: var(--surface-1);
+  /* Colour — Light "Paper" */
+  --background: #F3F1EB;
+  --surface-1: #FBFAF7;
+  --surface-2: #EFEDE6;
+  --surface-3: #E6E3DA;
+  --surface-4: #DAD6CB;
+  --foreground: #16181D;
+  --muted-foreground: #5D6370;
+  --faint-foreground: #8A8E99;
+
+  --sidebar: #ECE9E1;
+  --sidebar-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --card: #FBFAF7;
   --card-foreground: var(--foreground);
-  --popover: var(--surface-1);
+  --popover: #FBFAF7;
   --popover-foreground: var(--foreground);
-
-  --sidebar: #EFF1F5;
-  --sidebar-foreground: #1F242E;
-  --sidebar-border: #DCE0E7;
-
-  /* Optical Glass tokens */
-  --glass-bg: #EFF1F5;
-  --glass-bg-elevated: #FFFFFF;
-  --glass-card-bg: #FFFFFF;
-  --glass-border: #DCE0E7;
-  --glass-rim: #DCE0E7;
-  --glass-shadow: none;
-
-  /* Primary optical Iris accent — WCAG AA compliant (>= 4.5:1 on light & dark) */
-  --primary: #7C6CF2; --brand-violet:#7C6CF2; --brand-blue:#4C8DF6; --brand-teal:#2BC4B0; --brand-gradient: linear-gradient(135deg, #7C6CF2 0%, #4C8DF6 55%, #2BC4B0 100%);
-  --primary-hover: #6A5BE0;
-  --primary-tint: rgb(124 108 242 / 0.14);
-  --primary-foreground: oklch(99% 0.002 255);
-  /* Accent for text: the runtime raises it until it reads on the theme. */
-  --primary-ink: var(--primary);
-
-  --secondary: #F2F4F7;
-  --secondary-foreground: oklch(22% 0.016 255);
-
-  --muted: #F2F4F7;
-  --muted-foreground: #5C6474;
-
-  --accent: #F2F4F7;
-  --accent-foreground: #11141A;
-
-  --border: #DCE0E7;
-  --border-strong: #C4CAD5;
   --input: #FFFFFF;
-  --ring: #7C6CF2;
 
-  /* Functional states only */
-  --success: #1A7F37;
-  --success-tint: oklch(50% 0.14 152 / 0.12);
-  --warning: #9A6700;
-  --warning-tint: oklch(60% 0.15 72 / 0.14);
-  --destructive: #CF222E;
-  --destructive-foreground: oklch(99% 0.002 255);
-  --destructive-tint: oklch(51% 0.19 24 / 0.11);
+  --primary: #5558E0;
+  --primary-hover: #4447C9;
+  --primary-foreground: #FFFFFF;
+  --primary-ink: #4A4DD1;
+  --primary-tint: rgb(85 88 224 / 0.12);
+  --ring: #4A4DD1;
 
-  --radius-xs: 4px; --radius-sm: 6px; --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:20px; --space-6:24px; --space-8:32px; --space-12:48px;
-  --radius-md: 8px;
-  --radius-lg: 14px; --radius-full: 999px;
+  --secondary: var(--surface-2);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--surface-2);
+  --accent: var(--surface-3);
+  --accent-foreground: var(--foreground);
 
-  /* v3.0 tokens (Design System section 16) */
-  --on-accent: #FFFFFF;
-  --accent-subtle: color-mix(in oklab, var(--brand-violet) 14%, transparent);
-  --font-ui: var(--font-sans);
-  --font-mono-v3: var(--font-mono);
-  --fs-display: 32px; --fs-title: 20px; --fs-section: 15px;
-  --fs-body: 14px; --fs-caption: 12px; --fs-overline: 11px;
-  --fw-regular: 400; --fw-strong: 600; --fw-display: 650;
-  --lh-body: 1.5;
-  --dur-fast: 100ms; --dur-base: 150ms; --dur-slow: 220ms; --dur-ambient: 400ms;
-  --ease-out: cubic-bezier(0.2, 0, 0, 1);
-  --sidebar-w: 220px; --sidebar-w-collapsed: 60px;
-  --topbar-h: 52px; --nowplaying-h: 52px; --detail-w: 320px;
+  --border: rgba(22,24,29,0.10);
+  --border-strong: rgba(22,24,29,0.22);
+
+  --success: #0F6E3E;
+  --success-tint: rgb(21 127 75 / 0.12);
+  --warning: #845600;
+  --warning-tint: rgb(148 98 0 / 0.12);
+  --destructive: #B71C1C;
+  --destructive-foreground: #FFFFFF;
+  --destructive-tint: rgb(198 40 40 / 0.10);
+  --scrim: rgba(22,24,29,0.45);
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-full: 999px;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Motion */
+  --dur-fast: 140ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  --dur-ambient: 400ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Shell layout */
+  --rail-w: 216px;
+  --rail-w-collapsed: 68px;
+  --titlebar-h: 40px;
+  --transport-h: 60px;
+  --inspector-w: 380px;
+  --content-max: 1320px;
+
+  /* Compatibility aliases until components adopt the new names */
+  --sidebar-w: var(--rail-w);
+  --sidebar-w-collapsed: var(--rail-w-collapsed);
+  --topbar-h: var(--titlebar-h);
+  --nowplaying-h: var(--transport-h);
+  --detail-w: var(--inspector-w);
+
   --wallpaper-tint: transparent;
-  /* Glass preset (design/tokens.json) — set from App, defaults = Obsidian. */
-  --glass-tint: rgb(12 14 19 / 0.8);
-  --glass-border-token: rgb(255 255 255 / 0.12);
+
+  /* Compatibility glass tokens; App sets --glass-tint and --glass-border-token at runtime. */
+  --glass-bg: var(--surface-1);
+  --glass-bg-elevated: var(--surface-2);
+  --glass-card-bg: var(--surface-1);
+  --glass-border: var(--border);
+  --glass-rim: var(--border);
+  --glass-shadow: none;
+  --glass-tint: var(--surface-1);
+  --glass-border-token: var(--border);
   --border-glass: var(--glass-border-token);
 
+  /* Elevation */
   --shadow-card: none;
-  --shadow-overlay: 0 12px 32px -8px rgb(15 20 30 / 0.16);
+  --shadow-pop: 0 6px 18px -6px rgb(22 24 29 / 0.18);
+  --shadow-overlay: 0 16px 40px -12px rgb(22 24 29 / 0.22);
+  --shadow-media: none;
 }
 
 .dark, :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --background: #0C0E13; --neutral-0:#07080B; --neutral-50:#0C0E13; --neutral-100:#11141A; --neutral-150:#161A22; --neutral-200:#1C212B; --neutral-300:#262C38; --neutral-400:#363D4B; --neutral-500:#5B6375; --neutral-600:#8B94A7; --neutral-700:#B5BCCA; --neutral-800:#DDE1E9; --neutral-900:#F3F5F8;
-  --foreground: oklch(94.5% 0.005 255);
+  /* Colour — Dark "Darkroom" */
+  --background: #0B0C10;
+  --surface-1: #101218;
+  --surface-2: #161923;
+  --surface-3: #1E222E;
+  --surface-4: #272C3A;
+  --foreground: #F3F1EA;
+  --muted-foreground: #9AA1B2;
+  --faint-foreground: #6C7385;
 
-  --surface-1: #161A22;
-  --surface-2: #1C212B;
-  --surface-3: #262C38;
-
-  --card: var(--surface-1);
+  --sidebar: #0D0F14;
+  --sidebar-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --card: #101218;
   --card-foreground: var(--foreground);
-  --popover: var(--surface-2);
+  --popover: #161923;
   --popover-foreground: var(--foreground);
+  --input: #0E1015;
 
-  --sidebar: #11141A;
-  --sidebar-foreground: #DDE1E9;
-  --sidebar-border: #262C38;
+  --primary: #8C90FF;
+  --primary-hover: #A3A6FF;
+  --primary-foreground: #0B0C12;
+  --primary-ink: #A5A8FF;
+  --primary-tint: rgb(140 144 255 / 0.16);
+  --ring: #A5A8FF;
 
-  /* Optical Glass tokens — obsidian smoke with specular rim */
-  --glass-bg: #11141A;
-  --glass-bg-elevated: #1C212B;
-  --glass-card-bg: #161A22;
-  --glass-border: #262C38;
-  --glass-rim: #262C38;
-  --glass-shadow: none;
+  --secondary: var(--surface-2);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--surface-2);
+  --accent: var(--surface-3);
+  --accent-foreground: var(--foreground);
 
-  /* Luminous Iris accent tuned for obsidian glass */
-  --primary: #7C6CF2;
-  --primary-hover: #9485FF;
-  --primary-tint: rgb(124 108 242 / 0.14);
-  --primary-foreground: oklch(99% 0.002 255);
+  --border: rgba(255,255,255,0.08);
+  --border-strong: rgba(255,255,255,0.16);
 
-  --secondary: #1C212B;
-  --secondary-foreground: oklch(92% 0.005 255);
-
-  --muted: #1C212B;
-  --muted-foreground: #8B94A7;
-
-  --accent: #1C212B;
-  --accent-foreground: #F3F5F8;
-
-  --border: #262C38;
-  --border-strong: #363D4B;
-  --input: #161A22;
-  --ring: #7C6CF2;
-
-  --success: #3FB950;
-  --success-tint: oklch(72% 0.14 154 / 0.15);
-  --warning: #E8A33D;
-  --warning-tint: oklch(78% 0.14 78 / 0.16);
-  --destructive: #F2555A;
-  --destructive-foreground: oklch(99% 0.002 255);
-  --destructive-tint: oklch(64% 0.19 25 / 0.16);
+  --success: #4ADE9C;
+  --success-tint: rgb(74 222 156 / 0.14);
+  --warning: #F2B45E;
+  --warning-tint: rgb(242 180 94 / 0.14);
+  --destructive: #FF7070;
+  --destructive-foreground: #0B0C12;
+  --destructive-tint: rgb(255 112 112 / 0.14);
+  --scrim: rgba(5,6,9,0.72);
 
   --shadow-card: none;
-  --shadow-overlay: 0 12px 32px -8px rgb(0 0 0 / 0.45);
+  --shadow-pop: 0 8px 24px -8px rgb(0 0 0 / 0.55);
+  --shadow-overlay: 0 18px 48px -12px rgb(0 0 0 / 0.65);
+  --shadow-media: 0 12px 28px -10px rgb(0 0 0 / 0.55);
 }
 
 @theme inline {
+  --font-display: var(--font-display);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
 
@@ -162,6 +207,9 @@
   --color-surface-1: var(--surface-1);
   --color-surface-2: var(--surface-2);
   --color-surface-3: var(--surface-3);
+  --color-surface-4: var(--surface-4);
+  --color-faint-foreground: var(--faint-foreground);
+  --color-scrim: var(--scrim);
 
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -203,6 +251,7 @@
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
 }
 
 @layer base {
@@ -224,7 +273,7 @@
     background-color: transparent;
     color: var(--foreground);
     font-family: var(--font-sans);
-    font-size: var(--fs-body);
+    font-size: var(--text-body);
     line-height: var(--lh-body);
     word-break: keep-all;
     overflow-wrap: anywhere;
@@ -233,9 +282,12 @@
     text-rendering: optimizeLegibility;
   }
 
-  /* Thai: no italics, roomier leading so vowels do not collide (v3.0 section 3). */
+  /* Thai: no italics, roomier leading so vowels do not collide. */
   :lang(th) {
-    --lh-body: 1.65;
+    --lh-body: 1.7;
+    --lh-title: 1.35;
+    --lh-display: 1.35;
+    letter-spacing: 0;
   }
   :lang(th) em,
   :lang(th) i {
@@ -281,23 +333,22 @@
     radial-gradient(62% 52% at 14% 6%, var(--wallpaper-tint, transparent) 0%, transparent 72%);
 }
 
-/* Detail drawer slides in with transform only (v3.0 section 7). */
-@keyframes lumora-drawer-in {
+/* Detail drawer slides in with transform only. */
+@keyframes furis-drawer-in {
   from { transform: translateX(24px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
 }
 .drawer-in {
-  animation: lumora-drawer-in var(--dur-slow) var(--ease-out);
+  animation: furis-drawer-in var(--dur-slow) var(--ease-out);
 }
 
-/* Frosted optical glass chrome (TopBar, Sidebar, Transport dock) */
+/* Compatibility glass chrome (TopBar, Sidebar, Transport dock) mapped to surfaces. */
 .glass-chrome {
-  background-color: var(--glass-tint, var(--glass-bg));
-  border-color: var(--glass-border-token, transparent);
+  background-color: var(--glass-tint, var(--surface-1));
+  border-color: var(--glass-border-token, var(--border));
 }
 
-/* Flat panels: separation comes from the surface step, not a border (v3.0 section 2).
-   Specular highlight: a faint top rim from the glass tint, no shadow. */
+/* Flat panels: separation comes from the surface step, not a border. */
 .glass-panel {
   background-color: var(--glass-card-bg);
   border-color: transparent;
@@ -320,7 +371,6 @@
 
 .glass-overlay {
   background-color: var(--glass-bg-elevated);
-
   border-color: var(--glass-rim);
   box-shadow: var(--shadow-overlay);
 }
@@ -353,12 +403,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: oklch(55% 0.015 260 / 0.28);
+  background: color-mix(in oklab, var(--faint-foreground) 45%, transparent);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: oklch(55% 0.015 260 / 0.45);
+  background: color-mix(in oklab, var(--faint-foreground) 65%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -44,18 +44,20 @@ export function DropOverlay({ language, onDropPaths }: DropOverlayProps) {
   return (
     <div
       aria-live="assertive"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-6"
+      className="pointer-events-none fixed inset-0 z-50 bg-scrim"
     >
-      <div className="glass-overlay flex max-w-md flex-col items-center rounded-[var(--radius-lg)] border-2 border-dashed border-primary px-10 py-10 text-center">
-        <div className="flex size-12 items-center justify-center rounded-[var(--radius-md)] bg-primary-tint text-primary-ink">
-          <IconUpload size={22} />
+      <div className="absolute inset-4 flex items-center justify-center rounded-[var(--radius-xl)] border-2 border-dashed border-primary px-6">
+        <div className="flex flex-col items-center rounded-[var(--radius-xl)] border border-border bg-surface-1 px-10 py-8 text-center shadow-[var(--shadow-overlay)]">
+          <div className="flex size-14 items-center justify-center rounded-[var(--radius-lg)] bg-primary-tint text-primary-ink">
+            <IconUpload size={24} />
+          </div>
+          <h2 className="mt-4 font-display text-[22px] leading-[var(--lh-title)] font-semibold tracking-[-0.01em] text-foreground">
+            {t(language, "drop.title")}
+          </h2>
+          <p className="mt-1.5 max-w-md text-[13px] leading-[var(--lh-small)] text-muted-foreground">
+            {t(language, "drop.hint")}
+          </p>
         </div>
-        <h2 className="mt-4 text-base font-semibold text-foreground">
-          {t(language, "drop.title")}
-        </h2>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          {t(language, "drop.hint")}
-        </p>
       </div>
     </div>
   );
