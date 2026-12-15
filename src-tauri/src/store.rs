@@ -150,6 +150,10 @@ CREATE TABLE IF NOT EXISTS playlist_meta (
     seconds INTEGER NOT NULL,
     shuffle INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS volume_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     volume REAL NOT NULL,
@@ -176,7 +180,48 @@ pub fn open_store(path: &Path) -> Result<Connection, String> {
         [],
     );
     migrate_legacy(&conn, path);
+    migrate_scale_default(&conn);
     Ok(conn)
+}
+
+/// One-time step for databases written by builds that shipped `stretch` as
+/// the first-run scale. A manual choice made after this step is kept.
+fn migrate_scale_default(conn: &Connection) {
+    let done: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM app_meta WHERE key = 'scale_default_v2'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    if done > 0 {
+        return;
+    }
+    let _ = conn.execute("UPDATE settings SET scale = 'fill' WHERE scale = 'stretch'", []);
+    let _ = conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('scale_default_v2', '1')",
+        [],
+    );
+}
+
+/// Saved mute flag and volume for the tray Mute item.
+pub fn load_volume_state(conn: &Connection) -> Option<(f64, bool)> {
+    conn.query_row(
+        "SELECT volume, muted FROM volume_state WHERE id = 1",
+        [],
+        |row| Ok((row.get::<_, f64>(0)?, row.get::<_, i64>(1)? != 0)),
+    )
+    .ok()
+}
+
+pub fn save_volume_state(conn: &Connection, volume: f64, muted: bool) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO volume_state (id, volume, muted) VALUES (1, ?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET volume = excluded.volume, muted = excluded.muted",
+        params![volume, i64::from(muted)],
+    )
+    .map(|_| ())
+    .map_err(|err| format!("save volume: {err}"))
 }
 
 fn migrate_legacy(conn: &Connection, db: &Path) {

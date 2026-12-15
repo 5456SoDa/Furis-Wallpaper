@@ -4,7 +4,7 @@
 
 fn main() {
     if let Err(err) = lumora_daemon::run() {
-        eprintln!("lumora-daemon: {err}");
+        eprintln!("furis-daemon: {err}");
         std::process::exit(1);
     }
 }

@@ -124,6 +124,36 @@ export function setAutostart(enabled: boolean): Promise<void> {
   return invoke("set_autostart", { enabled });
 }
 
+export function importMediaFiles(paths: string[], libraryPath: string): Promise<string[]> {
+  return invoke<string[]>("import_media_files", { paths, libraryPath });
+}
+
+export function safeModeStatus(): Promise<boolean> {
+  return invoke<boolean>("safe_mode_status");
+}
+
+export function retrySafeMode(): Promise<void> {
+  return invoke<void>("retry_safe_mode");
+}
+
+export interface WorkshopCatalogItem {
+  id?: string;
+  title?: string;
+  author?: string;
+  thumbnail?: string;
+  url: string;
+  bytes?: number;
+  sha256: string;
+}
+
+export function workshopCatalog(url: string): Promise<{ items?: WorkshopCatalogItem[] }> {
+  return invoke<{ items?: WorkshopCatalogItem[] }>("workshop_catalog", { url });
+}
+
+export function workshopInstall(url: string, sha256: string): Promise<ImportedMedia> {
+  return invoke<ImportedMedia>("workshop_install", { url, sha256 });
+}
+
 export function importMediaUrl(url: string): Promise<ImportedMedia> {
   return invoke<ImportedMedia>("import_media_url", { url });
 }

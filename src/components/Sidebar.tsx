@@ -326,7 +326,7 @@ export function Sidebar({
                   </span>
                 </button>
                 {engineOpen ? (
-                  <div className="glass-overlay absolute right-0 bottom-full z-30 mb-2 w-56 rounded-[var(--radius-md)] border p-3 shadow-[var(--shadow-overlay)]">
+                  <div className="glass-overlay absolute inset-x-2 bottom-full z-30 mb-2 w-auto rounded-[var(--radius-md)] border p-3 shadow-[var(--shadow-overlay)]">
                     <p className="text-xs font-semibold text-foreground">{t(language, "nav.engineUsage")}</p>
                     <div className="mt-2 space-y-1.5 text-xs text-muted-foreground">
                       <p className="flex justify-between"><span>{t(language, "nav.cpu")}</span><span className="tabular-nums text-foreground">{telemetry?.engine_cpu != null ? `${Math.round(telemetry.engine_cpu * 100)}%` : "–"}</span></p>
@@ -360,7 +360,7 @@ export function Sidebar({
                   <span aria-hidden="true" className="ml-auto size-2.5 shrink-0 rounded-full border border-white/40" style={{ background: GLASS_PRESETS[settings?.glassPreset ?? 4]?.accent ?? "#E2E8F0" }} />
                 </button>
                 {glassOpen && settings && onGlassChange ? (
-                  <div className="glass-overlay absolute right-0 bottom-full z-30 mb-2 w-56 rounded-[var(--radius-md)] border p-3 shadow-[var(--shadow-overlay)]">
+                  <div className="glass-overlay absolute inset-x-2 bottom-full z-30 mb-2 w-auto rounded-[var(--radius-md)] border p-3 shadow-[var(--shadow-overlay)]">
                     <p className="text-xs font-semibold text-foreground">{t(language, "nav.glass")}</p>
                     <div className="mt-2 grid grid-cols-5 gap-1.5">
                       {GLASS_PRESETS.map((preset, idx) => (

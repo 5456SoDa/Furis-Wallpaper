@@ -35,6 +35,7 @@ import {
   ErrorBanner,
   SegmentedControl,
 } from "./ui/Primitives";
+import { WorkshopView } from "./WorkshopView";
 
 interface LibraryViewProps {
   language: Language;
@@ -53,6 +54,8 @@ interface LibraryViewProps {
   onAdd?: () => void;
   applyPending: boolean;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
+  /** Bumped by the window drop handler after it copied files here. */
+  refreshKey?: number;
 }
 
 type KindFilter = "all" | "package" | "scene" | "video" | "image" | "favorites";
@@ -166,7 +169,9 @@ export function LibraryView({
   onFolderChange,
   applyPending,
   searchInputRef,
+  refreshKey = 0,
 }: LibraryViewProps) {
+  const [showWorkshop, setShowWorkshop] = useState(false);
   const [folder, setFolder] = useState(initialPath);
   const [pathInput, setPathInput] = useState(initialPath);
   const [editingPath, setEditingPath] = useState(false);
@@ -315,6 +320,12 @@ export function LibraryView({
       }
     })();
   }, [initialPath, openFolder]);
+
+  useEffect(() => {
+    if (!refreshKey) return;
+    void openFolder(folder, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey]);
 
   async function browseFolder() {
     try {
@@ -488,6 +499,13 @@ export function LibraryView({
 
   return (
     <div className="space-y-4">
+      {showWorkshop ? (
+        <WorkshopView
+          language={language}
+          onClose={() => setShowWorkshop(false)}
+          onInstalled={() => void openFolder(folder, false)}
+        />
+      ) : null}
       {/* Glass Folder Address & Breadcrumbs Bar */}
       <form
         onSubmit={(event) => {
@@ -539,6 +557,14 @@ export function LibraryView({
           title={t(language, "lib.defaultTitle")}
         >
           {t(language, "lib.default")}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setShowWorkshop(true)}
+          title={t(language, "workshop.subtitle")}
+        >
+          {t(language, "workshop.button")}
         </Button>
 
         <div className="relative min-w-[180px] flex-1 sm:max-w-72">
@@ -910,6 +936,10 @@ export function LibraryView({
                             <span className={`absolute top-2 right-2 flex size-6 items-center justify-center rounded-[var(--radius-sm)] border ${isPicked ? "border-primary bg-primary text-primary-foreground" : "border-white/50 bg-black/50 text-white"}`}>
                               {isPicked ? <IconCheck size={14} /> : null}
                             </span>
+                          ) : null}
+                          {/* Bottom scrim so the hover tools stay readable on bright previews. */}
+                          {playable && !slideshowMode ? (
+                            <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
                           ) : null}
                           {/* Hover tools (spek v2.0): star / add-to-playlist / play. No button strip under the card. */}
                           {playable && !slideshowMode ? (

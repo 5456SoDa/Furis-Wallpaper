@@ -188,6 +188,16 @@ export function SettingsPanel({
     onChange({ ...settings, ...partial });
   }
 
+  // The path saves itself: Browse, Detect default, Enter, or leaving the
+  // field all write the folder at once, so the old Save path button is gone.
+  function commitPath(next: string) {
+    const trimmed = next.trim();
+    if (!trimmed || trimmed === settings.libraryPath) return;
+    setPathDraft(trimmed);
+    patch({ libraryPath: trimmed });
+    onNotify("success", t(settings.language, "settings.folderSaved"), trimmed);
+  }
+
   const navItems: { id: string; key: "settings.appearance" | "settings.playbackTitle" | "settings.performanceTitle" | "settings.autostart" | "settings.daemon" }[] = [
     { id: "settings-appearance", key: "settings.appearance" },
     { id: "settings-playback", key: "settings.playbackTitle" },
@@ -195,14 +205,54 @@ export function SettingsPanel({
     { id: "settings-desktop", key: "settings.autostart" },
     { id: "settings-about", key: "settings.daemon" },
   ];
+  const [activeSection, setActiveSection] = useState<string>("settings-appearance");
+  useEffect(() => {
+    const root = document.querySelector("main");
+    const sections = navItems
+      .map((item) => document.getElementById(item.id))
+      .filter((el): el is HTMLElement => Boolean(el));
+    if (!sections.length || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        const first = visible[0]?.target.id;
+        if (first) setActiveSection(first);
+      },
+      { root: root ?? null, rootMargin: "-8% 0px -72% 0px", threshold: 0 },
+    );
+    sections.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [extStatus?.gnome, autostart]);
   return (
     <div className="mx-auto flex w-full min-w-0 max-w-[960px] items-start gap-4 pb-6 lg:gap-5 pr-2">
       <nav aria-label={t(settings.language, "page.settings.title")} className="sticky top-4 hidden w-[168px] shrink-0 flex-col gap-0.5 lg:flex">
-        {navItems.map((item) => (
-          <button key={item.id} type="button" onClick={() => document.getElementById(item.id)?.scrollIntoView({ behavior: "auto", block: "start" })} className="rounded-[6px] px-3 py-2 text-left text-sm font-medium text-muted-foreground hover:bg-surface-2 hover:text-foreground">
-            {t(settings.language, item.key)}
-          </button>
-        ))}
+        {navItems.map((item) => {
+          const active = activeSection === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={active ? "true" : undefined}
+              onClick={() => {
+                setActiveSection(item.id);
+                document.getElementById(item.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              className={`relative rounded-[6px] px-3 py-2 text-left text-sm font-medium transition-colors ${
+                active
+                  ? "bg-primary-tint text-primary-ink"
+                  : "text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+              }`}
+            >
+              {active ? (
+                <span aria-hidden="true" className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full bg-primary" />
+              ) : null}
+              {t(settings.language, item.key)}
+            </button>
+          );
+        })}
         <p aria-live="polite" className={`mt-2 px-3 text-xs text-muted-foreground transition-opacity duration-[var(--dur-slow)] ${showSaved ? "opacity-100" : "opacity-0"}`}>{t(settings.language, "settings.saved")}</p>
       </nav>
       <div className="min-w-0 flex-1 space-y-6">
@@ -345,6 +395,13 @@ export function SettingsPanel({
               value={pathDraft}
               placeholder={t(settings.language, "settings.libraryPlaceholder")}
               onChange={(event) => setPathDraft(event.currentTarget.value)}
+              onBlur={(event) => commitPath(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
               spellCheck={false}
               className="h-9 w-full min-w-0 flex-[1_1_100%] rounded-[var(--radius-sm)] border border-border bg-input px-3 font-mono text-xs text-foreground"
             />
@@ -371,17 +428,6 @@ export function SettingsPanel({
             >
               <IconFolder size={14} />
               <span>{t(settings.language, "settings.browse")}</span>
-            </Button>
-            <Button
-              className="min-w-0 shrink"
-              variant="secondary"
-              size="md"
-              onClick={() => {
-                patch({ libraryPath: pathDraft.trim() });
-                onNotify("success", t(settings.language, "settings.folderSaved"));
-              }}
-            >
-              {t(settings.language, "settings.savePath")}
             </Button>
             <Button
               className="min-w-0 shrink"
@@ -523,7 +569,7 @@ export function SettingsPanel({
       </section>
 
       {/* Performance & Power Guardrails */}
-      <section id="settings-playback" className="glass-panel w-full min-w-0 max-w-full scroll-mt-4 space-y-5 rounded-[8px] p-6">
+      <section id="settings-performance" className="glass-panel w-full min-w-0 max-w-full scroll-mt-4 space-y-5 rounded-[8px] p-6">
         <div>
           <h2 className="text-base font-semibold text-foreground">{t(settings.language, "settings.performanceTitle")}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -657,7 +703,7 @@ export function SettingsPanel({
       {/* GNOME Shell Wayland Extension Integration. Linux + GNOME only: the
           section is hidden everywhere else, including Windows. */}
       {extStatus?.gnome ? (
-      <section id="settings-desktop" className="glass-panel w-full min-w-0 max-w-full scroll-mt-4 space-y-4 rounded-[8px] p-6">
+      <section id="settings-gnome" className="glass-panel w-full min-w-0 max-w-full scroll-mt-4 space-y-4 rounded-[8px] p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-foreground">

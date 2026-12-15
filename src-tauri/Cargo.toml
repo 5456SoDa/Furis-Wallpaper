@@ -1,6 +1,6 @@
 [package]
 name = "lumora"
-version = "0.2.0"
+version = "0.3.0"
 description = "Furis live wallpaper for Linux and Windows"
 authors = ["Ayoub Zulfiqar"]
 license = "Apache-2.0"
@@ -32,6 +32,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { version = "1", features = ["net", "io-util", "sync", "process", "time", "rt", "macros"] }
 iris-core = { path = "../crates/iris-core" }
+iris-backend-windows = { path = "../crates/iris-backend-windows" }
+sha2 = "0.10"
+hex = "0.4"
 iris-pkg = { path = "../crates/iris-pkg" }
 tracing = { workspace = true }
 thiserror = { workspace = true }

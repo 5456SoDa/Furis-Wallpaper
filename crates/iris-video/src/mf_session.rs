@@ -17,7 +17,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use windows::core::{Interface, PCWSTR};
-use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
@@ -30,14 +30,18 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_YUV_MATRIX, MF_PD_DURATION,
     MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
     MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_SOURCE_READER_D3D_MANAGER,
-    MF_SOURCE_READER_DISABLE_DXVA, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+    MF_SOURCE_READER_DISABLE_DXVA, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
+    MF_SOURCE_READER_FIRST_VIDEO_STREAM,
     MF_SOURCE_READER_MEDIASOURCE, MF_VERSION,
 };
 
 use crate::error::Error;
 use crate::frame::{DecodedVideoFrame, Matrix, Picture, Plane};
 
-const RING: usize = 4;
+// Two frames ahead is enough to keep the presenter fed. Every extra slot
+// holds a full NV12 picture (about 12 MB at 4K), so a deep ring is a direct
+// memory cost for no visible gain.
+const RING: usize = 2;
 const OPEN_WAIT: Duration = Duration::from_secs(5);
 const MAX_EDGE: u32 = 16_384;
 const TICKS_PER_SEC: f64 = 10_000_000.0;
@@ -75,6 +79,10 @@ pub struct PlaybackOptions {
     /// Render at `render_scale` of the monitor size. The decoder still
     /// decodes full frames; the surface draws them down-scaled.
     pub render_scale: f32,
+    /// Output size for the decoder. Media Foundation scales the picture while
+    /// it decodes, so a 4K file on a 1080p screen never allocates 4K frames.
+    /// `None` keeps the source size.
+    pub decode_size: Option<(u32, u32)>,
 }
 
 impl Default for PlaybackOptions {
@@ -86,6 +94,7 @@ impl Default for PlaybackOptions {
             rate: 1.0,
             fps_cap: None,
             render_scale: 1.0,
+            decode_size: None,
         }
     }
 }
@@ -99,6 +108,7 @@ struct State {
     media_time: f64,
     error: Option<String>,
     info: Option<VideoInfo>,
+    decode_size: Option<(u32, u32)>,
 }
 
 struct Shared {
@@ -149,6 +159,7 @@ impl VideoPlayer {
                 media_time: 0.0,
                 error: None,
                 info: None,
+                decode_size: options.decode_size,
             }),
             wake: Condvar::new(),
         });
@@ -362,7 +373,11 @@ fn read_matrix(reader: &IMFSourceReader, stream: u32, height: u32) -> Matrix {
     }
 }
 
-fn set_nv12(reader: &IMFSourceReader, stream: u32) -> Result<(), String> {
+fn set_nv12(
+    reader: &IMFSourceReader,
+    stream: u32,
+    target: Option<(u32, u32)>,
+) -> Result<(), String> {
     let mut native_size = 0u64;
     let mut native_rate = packed(30, 1);
     for index in 0..32u32 {
@@ -392,6 +407,21 @@ fn set_nv12(reader: &IMFSourceReader, stream: u32) -> Result<(), String> {
             let _ = output.SetUINT64(&MF_MT_FRAME_SIZE, native_size);
         }
         let _ = output.SetUINT64(&MF_MT_FRAME_RATE, native_rate);
+    }
+    // Ask Media Foundation to scale while it decodes. The video processor
+    // refuses odd sizes and some drivers, so a failure falls back to the
+    // source size instead of failing the open.
+    if let Some((width, height)) = target {
+        let native_w = (native_size >> 32) as u32;
+        let native_h = (native_size & 0xffff_ffff) as u32;
+        if width >= 2 && height >= 2 && width <= native_w.max(width) && height <= native_h.max(height)
+        {
+            let _ = unsafe { output.SetUINT64(&MF_MT_FRAME_SIZE, packed(width, height)) };
+            if unsafe { reader.SetCurrentMediaType(stream, None, &output) }.is_ok() {
+                return Ok(());
+            }
+            let _ = unsafe { output.SetUINT64(&MF_MT_FRAME_SIZE, native_size) };
+        }
     }
     unsafe { reader.SetCurrentMediaType(stream, None, &output) }
         .map_err(|err| format!("SetCurrentMediaType(NV12): {err}"))
@@ -443,9 +473,15 @@ impl HwDevice {
         unsafe {
             let mut device: Option<ID3D11Device> = None;
             let mut context: Option<ID3D11DeviceContext> = None;
+            let adapter = hw_adapter();
+            let driver = if adapter.is_some() {
+                D3D_DRIVER_TYPE_UNKNOWN
+            } else {
+                D3D_DRIVER_TYPE_HARDWARE
+            };
             D3D11CreateDevice(
-                Option::<&windows::Win32::Graphics::Dxgi::IDXGIAdapter>::None,
-                D3D_DRIVER_TYPE_HARDWARE,
+                adapter.as_ref(),
+                driver,
                 windows::Win32::Foundation::HMODULE(std::ptr::null_mut()),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 None,
@@ -578,6 +614,9 @@ fn sw_attrs() -> Result<Option<IMFAttributes>, String> {
     if let Some(a) = &attrs {
         let _ = unsafe { a.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1) };
         let _ = unsafe { a.SetUINT32(&MF_SOURCE_READER_DISABLE_DXVA, 1) };
+        // The video processor is what lets the reader scale 4K down to the
+        // screen size while it decodes.
+        let _ = unsafe { a.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1) };
     }
     Ok(attrs)
 }
@@ -593,22 +632,81 @@ fn open_reader_opt(
     open_reader(attrs, path)
 }
 
-/// True when the D3D11 default adapter (what `try_new` uses) is AMD.
-fn default_adapter_is_amd() -> bool {
+/// Adapter for the decode device: the first non-AMD GPU, else the first GPU.
+///
+/// The AMD driver faults inside `Map` during hardware-decode readback when
+/// wgpu renders on the same machine (amdxx64.dll, 0xc0000005). Skipping AMD
+/// keeps hardware decode on a second GPU (the usual laptop case) instead of
+/// dropping the whole machine to software decode.
+fn hw_adapter() -> Option<windows::Win32::Graphics::Dxgi::IDXGIAdapter> {
     unsafe {
-        let Ok(factory) = windows::Win32::Graphics::Dxgi::CreateDXGIFactory1::<
+        let factory = windows::Win32::Graphics::Dxgi::CreateDXGIFactory1::<
             windows::Win32::Graphics::Dxgi::IDXGIFactory1,
-        >() else {
-            return false;
-        };
-        let Ok(adapter) = factory.EnumAdapters(0) else {
-            return false;
-        };
-        adapter
-            .GetDesc()
-            .map(|d| d.VendorId == 0x1002)
-            .unwrap_or(false)
+        >()
+        .ok()?;
+        let mut fallback = None;
+        let mut index = 0u32;
+        while let Ok(adapter) = factory.EnumAdapters(index) {
+            index += 1;
+            let amd = adapter
+                .GetDesc()
+                .map(|d| d.VendorId == 0x1002)
+                .unwrap_or(false);
+            if !amd {
+                return Some(adapter);
+            }
+            if fallback.is_none() {
+                fallback = Some(adapter);
+            }
+        }
+        fallback
     }
+}
+
+/// Marker written before a hardware decode attempt and removed after the
+/// first hardware frame. A crash inside the driver leaves it behind, so the
+/// next start stays on software decode instead of crashing again.
+fn hw_attempt_marker() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("HOME"))?;
+    Some(
+        std::path::PathBuf::from(base)
+            .join("iris")
+            .join("state")
+            .join("hw-decode-attempt"),
+    )
+}
+
+fn mark_hw_attempt() {
+    if let Some(path) = hw_attempt_marker() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, b"1");
+    }
+}
+
+fn clear_hw_attempt() {
+    if let Some(path) = hw_attempt_marker() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// True when hardware decode must not be tried.
+///
+/// Hardware decode is opt-in with `IRIS_HW_DECODE=1`. The Media Foundation
+/// readback path (`Map` on the decoded D3D11 texture) faults inside the
+/// driver on both the AMD and the NVIDIA adapter of the test machine
+/// (0xc0000005 right after the first hardware frame), and earlier on AMD
+/// (`amdxx64.dll`). Software decode stays the default until that path is
+/// rewritten. A leftover marker from a failed attempt also forces software.
+fn software_decode_forced() -> bool {
+    if std::env::var_os("IRIS_NO_HW_DECODE").is_some() {
+        return true;
+    }
+    if hw_attempt_marker().is_some_and(|path| path.is_file()) {
+        return true;
+    }
+    std::env::var_os("IRIS_HW_DECODE").is_none()
 }
 
 fn decode_inner(path: &Path, shared: &Arc<Shared>) -> Result<(), String> {
@@ -617,9 +715,13 @@ fn decode_inner(path: &Path, shared: &Arc<Shared>) -> Result<(), String> {
     // (amdxx64.dll, 0xc0000005) inside Map during hardware decode
     // readback when the app also renders with wgpu on the same GPU.
     // Software decode stays stable there; other GPUs keep hardware.
-    let hw = if std::env::var_os("IRIS_NO_HW_DECODE").is_some() || default_adapter_is_amd() {
+    let hw = if software_decode_forced() {
         None
     } else {
+        // Leave a marker behind until the first hardware frame arrives. A
+        // driver fault inside the attempt then falls back to software on the
+        // next start instead of repeating the crash.
+        mark_hw_attempt();
         HwDevice::try_new()
     };
     let hw_frames_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -633,6 +735,7 @@ fn decode_inner(path: &Path, shared: &Arc<Shared>) -> Result<(), String> {
     // zero faults inside mfreadwrite.dll on this machine (0xc0000005), so the
     // reader is closed and reopened instead, which restarts the stream cleanly.
     let mut hw_tried = hw.is_some();
+    let mut logged_backend = false;
     'pass: loop {
         let reader = {
             let primary = match &hw {
@@ -655,7 +758,8 @@ fn decode_inner(path: &Path, shared: &Arc<Shared>) -> Result<(), String> {
                 }
             }
         };
-        set_nv12(&reader, stream)?;
+        let decode_size = lock(shared).decode_size;
+        set_nv12(&reader, stream, decode_size)?;
         let (width, height, frame_rate, stride_signed) = read_media_info(&reader, stream)?;
         if width == 0 || height == 0 || width > MAX_EDGE || height > MAX_EDGE {
             return Err(format!("unsupported frame size {width}x{height}"));
@@ -757,7 +861,7 @@ fn decode_inner(path: &Path, shared: &Arc<Shared>) -> Result<(), String> {
                 return Err(format!("ReadSample: {err}"));
             }
             if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
-                set_nv12(&reader, stream)?;
+                set_nv12(&reader, stream, decode_size)?;
                 continue;
             }
             let ended = flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0;
@@ -780,6 +884,20 @@ fn decode_inner(path: &Path, shared: &Arc<Shared>) -> Result<(), String> {
                     None => sample_to_frame(&sample, width, height, stride, matrix),
                 };
                 if let Ok(frame) = decoded {
+                    if !logged_backend {
+                        logged_backend = true;
+                        if hw_frames_seen.load(std::sync::atomic::Ordering::Relaxed) {
+                            clear_hw_attempt();
+                        }
+                        tracing::info!(
+                            "video {width}x{height} @ {frame_rate:.2} fps, {} decode, ring {RING}",
+                            if hw_frames_seen.load(std::sync::atomic::Ordering::Relaxed) {
+                                "hardware"
+                            } else {
+                                "software"
+                            }
+                        );
+                    }
                     let pts = (timestamp as f64 / TICKS_PER_SEC).max(0.0) + loop_offset;
                     last_pts = pts;
                     let mut state = lock(shared);

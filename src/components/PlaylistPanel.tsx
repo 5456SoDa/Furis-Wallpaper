@@ -108,7 +108,7 @@ export function PlaylistPanel({
     !playlistPaths.has(current?.path ?? "");
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6 pb-8">
       {/* Scheduler controls */}
       <section className="glass-panel rounded-[var(--radius-lg)] border p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -228,7 +228,8 @@ export function PlaylistPanel({
             <Button
               variant="primary"
               size="sm"
-              disabled={pending || settings.playlist.length === 0}
+              disabled={pending || settings.playlist.length < 2}
+              className="disabled:cursor-not-allowed disabled:opacity-40"
               onClick={onNext}
             >
               {settings.shufflePlaylist ? <IconShuffle size={14} /> : <IconSkipNext size={14} />}

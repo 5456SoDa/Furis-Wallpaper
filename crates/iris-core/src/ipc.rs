@@ -386,6 +386,15 @@ pub enum IpcCall {
     AdvancePlaylist,
     /// Current playlist state, including seconds until the next advance.
     GetPlaylist,
+    /// Change mute or volume of playing wallpapers without a new apply.
+    SetAudio {
+        /// Output to change. `None` changes every output.
+        target: Option<MonitorTarget>,
+        /// New mute state.
+        muted: Option<bool>,
+        /// New linear gain in `0.0..=1.0`.
+        volume: Option<f32>,
+    },
 }
 
 /// Daemon-owned playlist state, reported to the manager and the tray.
@@ -667,6 +676,25 @@ impl IpcRequest {
                     y: parsed.y,
                 })
             }
+            "set_audio" => {
+                let parsed: AudioParams = parse_params(&self.method, params)?;
+                if let Some(target) = &parsed.target {
+                    validate_target(target)?;
+                }
+                if let Some(volume) = parsed.volume {
+                    if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
+                        return Err(Error::InvalidParams {
+                            method: "set_audio".to_owned(),
+                            detail: "volume must be finite and in 0..=1".to_owned(),
+                        });
+                    }
+                }
+                Ok(IpcCall::SetAudio {
+                    target: parsed.target,
+                    muted: parsed.muted,
+                    volume: parsed.volume,
+                })
+            }
             "get_telemetry" => Ok(IpcCall::GetTelemetry),
             "set_playlist" => {
                 let parsed: PlaylistParams = parse_params(&self.method, params)?;
@@ -918,6 +946,16 @@ fn validate_target(target: &MonitorTarget) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+struct AudioParams {
+    #[serde(default)]
+    target: Option<MonitorTarget>,
+    #[serde(default)]
+    muted: Option<bool>,
+    #[serde(default)]
+    volume: Option<f32>,
 }
 
 #[derive(Debug, Deserialize)]

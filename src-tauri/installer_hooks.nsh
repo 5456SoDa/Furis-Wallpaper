@@ -71,6 +71,7 @@
 ; Runs on every install, including an upgrade over the old version.
 !macro IrisStopDaemon
   nsExec::ExecToLog 'taskkill.exe /F /IM lumora-daemon.exe'
+  nsExec::ExecToLog 'taskkill.exe /F /IM furis-daemon.exe'
   Pop $0
   nsExec::ExecToLog 'taskkill.exe /F /IM iris-daemon.exe'
   Pop $0
@@ -141,13 +142,13 @@
 !macro IrisFixAutostart
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "IrisDaemon"
   StrCmp $0 "" lumora_fix_new
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon" '"$INSTDIR\lumora-daemon.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon" '"$INSTDIR\furis-daemon.exe"'
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "IrisDaemon"
   Goto lumora_fix_done
   lumora_fix_new:
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon"
   StrCmp $0 "" lumora_fix_done
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon" '"$INSTDIR\lumora-daemon.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LumoraDaemon" '"$INSTDIR\furis-daemon.exe"'
   lumora_fix_done:
 !macroend
 

@@ -9,9 +9,11 @@
 
 mod error;
 mod inject;
+mod power;
 
 pub use error::Error;
 pub use inject::{target_child_workerw, target_workerw, TopLevelWindow};
+pub use power::set_eco_qos;
 
 #[cfg(windows)]
 mod pipe;

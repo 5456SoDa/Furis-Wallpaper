@@ -108,6 +108,29 @@ function App() {
   const setDetailOpenStore = useUiStore((s) => s.setDetailOpen);
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [libraryRefresh, setLibraryRefresh] = useState(0);
+  const [safeMode, setSafeMode] = useState(false);
+
+  // The manager watchdog can put the engine in Safe Mode. Show a banner with
+  // a Try again button while that flag is set.
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const { safeModeStatus } = await import("./api");
+        const active = await safeModeStatus();
+        if (!cancelled) setSafeMode(active);
+      } catch {
+        // Manager bridge is not ready yet.
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const settings = useSettingsStore((s) => s.settings);
   const setSettings = useSettingsStore((s) => s.setSettings);
@@ -571,6 +594,22 @@ function App() {
     async (paths: string[]) => {
       const first = paths[0];
       if (!first) return;
+      const mediaPattern = /\.(mp4|webm|mkv|mov|gif|png|jpe?g|webp|bmp)$/i;
+      const media = paths.filter((path) => mediaPattern.test(path));
+      if (media.length > 0) {
+        try {
+          const { importMediaFiles } = await import("./api");
+          const added = await importMediaFiles(media, settings.libraryPath);
+          if (added.length > 0) {
+            setPage("library");
+            setLibraryRefresh((n) => n + 1);
+            toasts.push("success", t(settings.language, "app.droppedAdded"), String(added.length));
+          }
+        } catch (err) {
+          toasts.push("error", t(settings.language, "app.droppedFailed"), errorText(err));
+        }
+        return;
+      }
       try {
         const info = await inspectPackage(first);
         setInspection(info);
@@ -580,7 +619,7 @@ function App() {
         toasts.push("error", t(settings.language, "app.droppedFailed"), errorText(err));
       }
     },
-    [toasts],
+    [settings.language, settings.libraryPath, toasts],
   );
 
   const [displayThumbs, setDisplayThumbs] = useState<Record<string, string>>({});
@@ -896,6 +935,7 @@ function App() {
                 language={settings.language}
                 selectedPath={inspection?.path ?? null}
                 initialPath={settings.libraryPath}
+                refreshKey={libraryRefresh}
                 favorites={settings.favorites}
                 activeWallpapers={daemon.wallpapers}
                 viewMode={settings.libraryViewMode}
@@ -1061,6 +1101,32 @@ function App() {
       </div>
 
       </div>
+      {safeMode ? (
+        <div
+          role="alert"
+          className="fixed inset-x-0 top-12 z-[70] mx-auto flex w-[min(580px,calc(100vw-2rem))] items-center gap-3 rounded-[var(--radius-md)] border border-destructive/40 bg-surface-1 px-4 py-3 text-xs text-foreground shadow-[var(--shadow-overlay)]"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">{t(settings.language, "safe.title")}</p>
+            <p className="mt-0.5 text-muted-foreground">{t(settings.language, "safe.body")}</p>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const { retrySafeMode } = await import("./api");
+                await retrySafeMode();
+                setSafeMode(false);
+              } catch (err) {
+                toasts.push("error", t(settings.language, "safe.retryFailed"), errorText(err));
+              }
+            }}
+            className="h-8 shrink-0 rounded-[var(--radius-sm)] bg-primary px-3 text-xs font-semibold text-primary-foreground"
+          >
+            {t(settings.language, "safe.retry")}
+          </button>
+        </div>
+      ) : null}
       <DropOverlay language={settings.language} onDropPaths={(paths) => void handleDropPaths(paths)} />
       <ToastStack language={settings.language} toasts={toasts.toasts} onDismiss={toasts.dismiss} />
       <ShortcutsModal language={settings.language} open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

@@ -115,7 +115,9 @@ enum Asset {
 }
 
 struct VideoAsset {
-    player: VideoPlayer,
+    /// `None` while the slot is in deep sleep: the decoder, its thread, and
+    /// its frame ring are gone, and the last frame stays on screen.
+    player: Option<VideoPlayer>,
     last_shown_pts: Option<f64>,
     // path + options kept so each monitor opens its own decoder (own ring)
     path: PathBuf,
@@ -123,6 +125,8 @@ struct VideoAsset {
     clock: MediaClock,
     image_width: u32,
     image_height: u32,
+    /// When the slot was paused, for the deep-sleep timer.
+    paused_at: Option<Instant>,
 }
 
 struct App {
@@ -153,6 +157,8 @@ struct App {
     missing_retries: u32,
     /// Last cursor sample read by the daemon itself (screen coords + buttons).
     mouse_last: Option<((i32, i32), [bool; 3])>,
+    /// Last EcoQoS request, so the loop only calls Windows on a change.
+    eco_qos: Option<bool>,
 }
 
 struct PlaylistState {
@@ -175,6 +181,9 @@ struct PendingRestore {
 const RESTORE_INTERVAL: Duration = Duration::from_secs(1);
 const RESTORE_ATTEMPTS: u32 = 60;
 /// The lock probe opens the input desktop, so it runs once a second, not a frame.
+/// Paused videos drop their decoder after this long.
+const DEEP_SLEEP_AFTER: Duration = Duration::from_secs(60);
+
 const LOCK_PROBE_INTERVAL: Duration = Duration::from_millis(1000);
 
 struct Pending {
@@ -254,6 +263,7 @@ async fn serve_async(
         missing_checked_at: Instant::now(),
         missing_retries: 0,
         mouse_last: None,
+        eco_qos: None,
     };
     app.sync_outputs();
     tracing::info!("listening on {name}");
@@ -493,6 +503,8 @@ impl App {
         self.playlist_step();
         self.restore_step();
         self.missing_slot_step();
+        self.deep_sleep_step();
+        self.eco_qos_step();
         match pump_messages() {
             PumpEvent::DisplayChange => self.hotplug(),
             PumpEvent::ExplorerRestart => self.reattach_desktop(),
@@ -598,6 +610,55 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// Drop decoders that have been paused for a while.
+    ///
+    /// A paused video keeps its decoder thread, its Media Foundation buffers,
+    /// and its frame ring alive. After a minute that is pure waste: the last
+    /// frame is already on screen. Dropping the player returns the memory and
+    /// `resume_media` opens a fresh decoder.
+    fn deep_sleep_step(&mut self) {
+        for slot in self.slots.values_mut() {
+            if slot.state != RunState::Paused {
+                continue;
+            }
+            let Asset::Video(video) = &mut slot.asset else {
+                continue;
+            };
+            if video.player.is_none() {
+                continue;
+            }
+            let paused_for = video.paused_at.map(|at| at.elapsed()).unwrap_or_default();
+            if paused_for < DEEP_SLEEP_AFTER {
+                continue;
+            }
+            tracing::info!(
+                "video deep sleep on {} after {} s paused",
+                slot.device_name,
+                paused_for.as_secs()
+            );
+            video.player = None;
+        }
+    }
+
+    /// Ask Windows for EcoQoS while nothing plays, and take it back while a
+    /// wallpaper needs the CPU. The state only changes on a transition.
+    fn eco_qos_step(&mut self) {
+        let playing = self
+            .slots
+            .values()
+            .any(|slot| slot.state == RunState::Playing)
+            || self.webs.values().any(|slot| slot.state == RunState::Playing);
+        let want = !playing;
+        if self.eco_qos == Some(want) {
+            return;
+        }
+        self.eco_qos = Some(want);
+        #[cfg(windows)]
+        {
+            let _ = iris_backend_windows::set_eco_qos(want);
         }
     }
 
@@ -950,7 +1011,17 @@ impl App {
             return;
         };
         let fit = map_fit(config.scale);
-        let asset = match load_asset(&config) {
+        // Decode at the largest target size, not the file size: a 4K clip on
+        // a 1080p screen then never allocates 4K frames.
+        let decode_size = resolve(&self.monitors, &config.target)
+            .ok()
+            .and_then(|targets| {
+                targets
+                    .iter()
+                    .map(|monitor| render_size(&config, monitor))
+                    .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height))
+            });
+        let asset = match load_asset(&config, decode_size) {
             Ok(asset) => asset,
             Err(err) => {
                 // The saved wallpaper may be a VP9/AV1 file that was
@@ -1033,6 +1104,11 @@ impl App {
             IpcCall::Pause { target } => self.set_paused(target, true),
             IpcCall::Resume { target } => self.set_paused(target, false),
             IpcCall::SetPointer { x, y } => self.set_pointer(x, y),
+            IpcCall::SetAudio {
+                target,
+                muted,
+                volume,
+            } => self.set_audio(target.as_ref(), muted, volume),
             IpcCall::GetTelemetry => Ok(ResponseBody::Telemetry(crate::policy::report(
                 &self.telemetry,
             ))),
@@ -1120,7 +1196,17 @@ impl App {
             return Ok(result);
         }
         let fit = map_fit(config.scale);
-        let asset = match load_asset(&config) {
+        // Decode at the largest target size, not the file size: a 4K clip on
+        // a 1080p screen then never allocates 4K frames.
+        let decode_size = resolve(&self.monitors, &config.target)
+            .ok()
+            .and_then(|targets| {
+                targets
+                    .iter()
+                    .map(|monitor| render_size(&config, monitor))
+                    .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height))
+            });
+        let asset = match load_asset(&config, decode_size) {
             Ok(a) => a,
             Err(err) => {
                 // VP9/AV1 (and other containers Media Foundation cannot open)
@@ -1498,6 +1584,57 @@ impl App {
         Ok(ResponseBody::Ack)
     }
 
+    /// Tray Mute and volume changes without a full re-apply.
+    fn set_audio(
+        &mut self,
+        target: Option<&MonitorTarget>,
+        muted: Option<bool>,
+        volume: Option<f32>,
+    ) -> Result<ResponseBody, Error> {
+        let names: Vec<String> = match target {
+            None => self.slots.keys().cloned().collect(),
+            Some(target) => self.matching(target).unwrap_or_default(),
+        };
+        for name in names {
+            if let Some(slot) = self.slots.get_mut(&name) {
+                if let Some(value) = muted {
+                    slot.config.playback.muted = value;
+                }
+                if let Some(value) = volume {
+                    slot.config.volume = value;
+                }
+                if let Asset::Video(video) = &mut slot.asset {
+                    if let Some(player) = &video.player {
+                        player.set_volume(slot.config.volume);
+                    }
+                }
+            }
+        }
+        if let Some(bc) = &mut self.broadcast {
+            if let Some(value) = muted {
+                bc.playback.muted = value;
+            }
+            if let Some(value) = volume {
+                bc.volume = value;
+            }
+        }
+        let web_names: Vec<String> = match target {
+            None => self.webs.keys().cloned().collect(),
+            Some(target) => self.web_names(target).unwrap_or_default(),
+        };
+        for name in web_names {
+            if let Some(slot) = self.webs.get_mut(&name) {
+                if let Some(value) = muted {
+                    slot.config.playback.muted = value;
+                }
+                if let Some(value) = volume {
+                    slot.config.volume = value;
+                }
+            }
+        }
+        Ok(ResponseBody::Ack)
+    }
+
     fn web_names(&self, target: &MonitorTarget) -> Result<Vec<String>, Error> {
         let names: Vec<String> = match target {
             MonitorTarget::All => self.webs.keys().cloned().collect(),
@@ -1562,7 +1699,12 @@ fn pause_media(asset: &mut Asset) {
     match asset {
         Asset::Video(video) => {
             video.clock.pause();
-            video.player.set_paused(true);
+            if let Some(player) = &video.player {
+                player.set_paused(true);
+            }
+            if video.paused_at.is_none() {
+                video.paused_at = Some(Instant::now());
+            }
         }
         Asset::Gif(gif) => gif.clock.pause(),
         Asset::Still(_) | Asset::Scene(_) => {}
@@ -1572,8 +1714,26 @@ fn pause_media(asset: &mut Asset) {
 fn resume_media(asset: &mut Asset) {
     match asset {
         Asset::Video(video) => {
+            video.paused_at = None;
+            // Deep sleep dropped the decoder. Open a fresh one; the picture
+            // on screen stays until the first new frame arrives.
+            if video.player.is_none() {
+                match VideoPlayer::open(&video.path, video.options) {
+                    Ok(player) => {
+                        video.player = Some(player);
+                        video.clock = MediaClock::new(video.clock.rate);
+                        video.last_shown_pts = None;
+                    }
+                    Err(err) => {
+                        tracing::warn!("resume {}: {err}", video.path.display());
+                        return;
+                    }
+                }
+            }
             video.clock.resume();
-            video.player.set_paused(false);
+            if let Some(player) = &video.player {
+                player.set_paused(false);
+            }
         }
         Asset::Gif(gif) => gif.clock.resume(),
         Asset::Still(_) | Asset::Scene(_) => {}
@@ -1609,7 +1769,9 @@ fn present(
     }
     let cap = crate::policy::effective_fps(&slot.config, on_battery);
     if let Asset::Video(video) = &slot.asset {
-        video.player.set_fps_cap(cap);
+        if let Some(player) = &video.player {
+            player.set_fps_cap(cap);
+        }
     }
     if crate::policy::under_cap(slot.last_present, cap) {
         return;
@@ -1636,9 +1798,12 @@ fn present(
         },
         Asset::Scene(scene) => Prep::Scene(scene.runtime.tick(delta, pointer, viewport, elapsed)),
         Asset::Video(video) => {
+            let Some(player) = video.player.as_ref() else {
+                return;
+            };
             let media = video.clock.seconds();
-            video.player.note_media_time(media);
-            match video.player.take_due(media) {
+            player.note_media_time(media);
+            match player.take_due(media) {
                 Some(frame) => {
                     if let Err(err) = slot.surface.upload_video(&yuv_of(&frame)) {
                         slot.state = RunState::Failed;
@@ -1671,12 +1836,7 @@ fn present(
             let index = gif.player.index_at(media);
             if index != gif.shown_index || slot.dirty {
                 let frame = gif.player.frame_at(media);
-                let texture = DecodedTexture {
-                    width: frame.width,
-                    height: frame.height,
-                    rgba: frame.rgba.clone(),
-                };
-                if let Err(err) = slot.surface.upload(&texture) {
+                if let Err(err) = slot.surface.upload_rgba(frame.width, frame.height, &frame.rgba) {
                     slot.state = RunState::Failed;
                     slot.message = Some(err.to_string());
                 }
@@ -1754,7 +1914,7 @@ fn is_gif(path: &std::path::Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
 }
 
-fn playback_of(config: &WallpaperConfig) -> PlaybackOptions {
+fn playback_of(config: &WallpaperConfig, decode_size: Option<(u32, u32)>) -> PlaybackOptions {
     PlaybackOptions {
         looping: config.playback.looping,
         muted: config.playback.muted,
@@ -1762,6 +1922,7 @@ fn playback_of(config: &WallpaperConfig) -> PlaybackOptions {
         rate: config.playback.rate,
         fps_cap: crate::policy::effective_fps(config, false),
         render_scale: config.render_scale.clamp(0.5, 1.0),
+        decode_size,
     }
 }
 
@@ -1790,7 +1951,8 @@ fn asset_accent_hex(asset: &Asset) -> Option<String> {
         }
         Asset::Video(video) => video
             .player
-            .peek_frame()
+            .as_ref()
+            .and_then(|player| player.peek_frame())
             .and_then(|frame| crate::load::average_frame_hex(&frame)),
         Asset::Scene(scene) => scene
             .package
@@ -1800,20 +1962,24 @@ fn asset_accent_hex(asset: &Asset) -> Option<String> {
     }
 }
 
-fn load_asset(config: &WallpaperConfig) -> Result<Asset, Error> {
-    let options = playback_of(config);
+fn load_asset(
+    config: &WallpaperConfig,
+    decode_size: Option<(u32, u32)>,
+) -> Result<Asset, Error> {
+    let options = playback_of(config, decode_size);
     match &config.source {
         WallpaperSource::Video { path } => {
             let player = VideoPlayer::open(path, options)?;
             let info = player.info();
             return Ok(Asset::Video(VideoAsset {
-                player,
+                player: Some(player),
                 last_shown_pts: None,
                 path: path.clone(),
                 options,
                 clock: MediaClock::new(config.playback.rate),
                 image_width: info.width.max(1),
                 image_height: info.height.max(1),
+                paused_at: None,
             }));
         }
         WallpaperSource::Image { path } if is_gif(path) => {
@@ -1856,7 +2022,8 @@ fn clone_asset(asset: &Asset) -> Asset {
             // player only when the type supports it; here it is infallible
             // because open errors surface as a replacement error upstream.
             let player = VideoPlayer::open(&video.path, video.options)
-                .unwrap_or_else(|_| video.player.clone());
+                .ok()
+                .or_else(|| video.player.clone());
             Asset::Video(VideoAsset {
                 player,
                 last_shown_pts: None,
@@ -1865,6 +2032,7 @@ fn clone_asset(asset: &Asset) -> Asset {
                 clock: MediaClock::new(video.clock.rate),
                 image_width: video.image_width,
                 image_height: video.image_height,
+                paused_at: None,
             })
         }
         Asset::Gif(gif) => Asset::Gif(GifAsset {
@@ -1890,18 +2058,16 @@ fn upload_asset(surface: &mut WallpaperSurface, asset: &Asset) -> Result<(), Err
         Asset::Video(video) => {
             let frame = video
                 .player
-                .warmup()
+                .as_ref()
+                .and_then(|player| player.warmup())
                 .ok_or_else(|| Error::Load("video produced no frame".to_owned()))?;
             surface.upload_video(&yuv_of(&frame)).map_err(Error::from)
         }
         Asset::Gif(gif) => {
             let frame = gif.player.frame_at(0.0);
-            let texture = DecodedTexture {
-                width: frame.width,
-                height: frame.height,
-                rgba: frame.rgba.clone(),
-            };
-            surface.upload(&texture).map_err(Error::from)
+            surface
+                .upload_rgba(frame.width, frame.height, &frame.rgba)
+                .map_err(Error::from)
         }
     }
 }

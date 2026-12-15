@@ -115,7 +115,7 @@ export function DisplaySelector({
     <div className="space-y-6">
       {/* Furis-only usage summary (spec step 4): a slim bar, not big
           whole-machine CPU/RAM/Net cards. */}
-      <section aria-label={t(language, "disp.aria")} className="glass-panel flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[var(--radius-lg)] border border-primary/25 bg-primary-tint px-5 py-4">
+      <section aria-label={t(language, "disp.aria")} title={t(language, "disp.appUsageHint")} className="glass-panel flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[var(--radius-lg)] border border-primary/25 bg-primary-tint px-5 py-4">
         <div className="flex items-center gap-2">
           <span aria-hidden="true" className={`size-2 rounded-full ${daemonRunning ? "bg-success" : "bg-destructive"}`} />
           <span className="text-sm font-semibold text-foreground">
@@ -160,8 +160,6 @@ export function DisplaySelector({
             </strong>
           </span>
         </div>
-
-        <p className="w-full text-xs text-muted-foreground">{t(language, "disp.appUsageHint")}</p>
 
         {wallpapers.length > 0 && (anyPlaying || anyPaused) ? (
           <div className="flex items-center gap-1.5">
@@ -240,7 +238,7 @@ export function DisplaySelector({
                       {thumb ? (
                         <img src={thumb} alt="" className="absolute inset-0 h-full w-full object-cover" />
                       ) : null}
-                      <span className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" aria-hidden="true" />
+                      <span className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/70" aria-hidden="true" />
                       <span className="relative flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white drop-shadow">
                           <span aria-hidden="true" className="size-1.5 rounded-full bg-white/90" />

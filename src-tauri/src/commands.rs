@@ -1085,11 +1085,11 @@ fn daemon_beside_manager() -> Result<PathBuf, String> {
     let dir = exe
         .parent()
         .ok_or_else(|| format!("{} has no parent directory", exe.display()))?;
-    let path = dir.join("lumora-daemon.exe");
+    let path = dir.join("furis-daemon.exe");
     if path.is_file() {
         Ok(path)
     } else {
-        Err(format!("lumora-daemon is not next to {}", exe.display()))
+        Err(format!("furis-daemon is not next to {}", exe.display()))
     }
 }
 
@@ -1462,6 +1462,166 @@ pub async fn check_latest_release() -> Option<String> {
     } else {
         None
     }
+}
+
+const DROP_MEDIA_EXTENSIONS: &[&str] = &[
+    "mp4", "webm", "mkv", "mov", "gif", "png", "jpg", "jpeg", "webp", "bmp",
+];
+const DROP_MAX_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Copy media files dropped on the window into the library folder. Files that
+/// already sit in the library are returned as they are.
+#[tauri::command]
+pub async fn import_media_files(
+    paths: Vec<String>,
+    library_path: String,
+) -> Result<Vec<String>, String> {
+    let trimmed = library_path.trim();
+    if trimmed.is_empty() {
+        return Err("library folder is empty".to_owned());
+    }
+    let library = PathBuf::from(trimmed);
+    tauri::async_runtime::spawn_blocking(move || import_media_blocking(paths, library))
+        .await
+        .map_err(|err| format!("import: {err}"))?
+}
+
+fn import_media_blocking(paths: Vec<String>, library: PathBuf) -> Result<Vec<String>, String> {
+    fs::create_dir_all(&library).map_err(|err| format!("{}: {err}", library.display()))?;
+    let library = library.canonicalize().unwrap_or(library);
+    let mut added = Vec::new();
+    for raw in paths {
+        let source = PathBuf::from(raw.trim());
+        let extension = source
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if !DROP_MEDIA_EXTENSIONS.contains(&extension.as_str()) {
+            continue;
+        }
+        let meta = match fs::metadata(&source) {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = source
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| source.display().to_string());
+        if meta.len() > DROP_MAX_BYTES {
+            return Err(format!("{name}: file is larger than 512 MiB"));
+        }
+        let canonical = source.canonicalize().unwrap_or_else(|_| source.clone());
+        if canonical.parent() == Some(library.as_path()) {
+            added.push(source.display().to_string());
+            continue;
+        }
+        let stem = source
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("wallpaper");
+        let mut destination = library.join(format!("{stem}.{extension}"));
+        let mut count = 1;
+        while destination.exists() {
+            destination = library.join(format!("{stem} ({count}).{extension}"));
+            count += 1;
+        }
+        fs::copy(&source, &destination)
+            .map_err(|err| format!("copy {name}: {err}"))?;
+        added.push(destination.display().to_string());
+    }
+    Ok(added)
+}
+
+const WORKSHOP_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+/// Fetch the static Workshop catalog JSON over HTTPS and check its schema.
+#[tauri::command]
+pub async fn workshop_catalog(url: String) -> Result<serde_json::Value, String> {
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|err| format!("catalog url: {err}"))?;
+    if parsed.scheme() != "https" {
+        return Err("catalog url must use https".to_owned());
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|err| format!("catalog: {err}"))?;
+    let response = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|err| format!("catalog: {err}"))?;
+    if !response.status().is_success() {
+        return Err(format!("catalog: HTTP {}", response.status()));
+    }
+    if let Some(length) = response.content_length() {
+        if length > WORKSHOP_MAX_BYTES as u64 {
+            return Err("catalog: file is too large".to_owned());
+        }
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|err| format!("catalog: {err}"))?;
+    if bytes.len() > WORKSHOP_MAX_BYTES {
+        return Err("catalog: file is too large".to_owned());
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|err| format!("catalog: invalid JSON ({err})"))?;
+    validate_workshop_catalog(&value)?;
+    Ok(value)
+}
+
+fn validate_workshop_catalog(value: &serde_json::Value) -> Result<(), String> {
+    let items = value
+        .get("items")
+        .and_then(|items| items.as_array())
+        .ok_or_else(|| "catalog: missing items list".to_owned())?;
+    for item in items {
+        let url = item
+            .get("url")
+            .and_then(|url| url.as_str())
+            .ok_or_else(|| "catalog: item has no url".to_owned())?;
+        if !url.starts_with("https://") {
+            return Err("catalog: item url must use https".to_owned());
+        }
+        let sha = item
+            .get("sha256")
+            .and_then(|sha| sha.as_str())
+            .ok_or_else(|| "catalog: item has no sha256".to_owned())?;
+        if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err("catalog: item sha256 is not a 64 digit hex string".to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// Download one Workshop item through the guarded URL importer, then check
+/// its SHA-256 against the catalog. A mismatch deletes the file.
+#[tauri::command]
+pub async fn workshop_install(
+    url: String,
+    sha256: String,
+) -> Result<crate::import_url::ImportedMedia, String> {
+    use sha2::Digest;
+
+    let imported = crate::import_url::import_media_url(url).await?;
+    let digest = {
+        let mut file =
+            fs::File::open(&imported.path).map_err(|err| format!("verify: {err}"))?;
+        let mut hasher = sha2::Sha256::new();
+        std::io::copy(&mut file, &mut hasher).map_err(|err| format!("verify: {err}"))?;
+        hex::encode(hasher.finalize())
+    };
+    if !digest.eq_ignore_ascii_case(sha256.trim()) {
+        let _ = fs::remove_file(&imported.path);
+        return Err("verify: SHA-256 does not match the catalog".to_owned());
+    }
+    Ok(imported)
 }
 
 #[cfg(test)]

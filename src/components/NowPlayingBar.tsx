@@ -126,7 +126,7 @@ export function NowPlayingBar({
               {displayTitle}
             </p>
             <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{t(settings.language, "now.on")} {targetLabel(scope, settings.language, monitors)} </span>
-            {scope.kind !== "all" ? (
+            {scope.kind !== "all" && (monitors?.length ?? 0) > 1 ? (
               <button
                 type="button"
                 onClick={onResetAllScope}
@@ -161,7 +161,15 @@ export function NowPlayingBar({
 
       <div className="flex shrink-0 items-center gap-1.5">
         <div className="hidden items-center gap-1.5 sm:flex" title={t(settings.language, "now.volumePct", { pct: Math.round(settings.volume * 100) })}>
-          <IconVolume size={15} muted={settings.muted} />
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-label={settings.muted ? t(settings.language, "now.unmuteDefault") : t(settings.language, "now.muteDefault")}
+            title={settings.muted ? t(settings.language, "now.audioMuted") : t(settings.language, "now.volumePct", { pct: Math.round(settings.volume * 100) })}
+            className={`flex size-7 shrink-0 items-center justify-center rounded-[var(--radius-sm)] transition-colors hover:bg-surface-2 ${settings.muted ? "text-destructive" : "text-muted-foreground hover:text-foreground"}`}
+          >
+            <IconVolume size={15} muted={settings.muted} />
+          </button>
           <input
             type="range"
             aria-label={t(settings.language, "now.volumePct", { pct: Math.round(settings.volume * 100) })}
@@ -175,18 +183,7 @@ export function NowPlayingBar({
           />
           <span className="w-9 tabular-nums text-xs text-muted-foreground">{Math.round(settings.volume * 100)}%</span>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onToggleMute}
-          aria-label={settings.muted ? t(settings.language, "now.unmuteDefault") : t(settings.language, "now.muteDefault")}
-          title={settings.muted ? t(settings.language, "now.audioMuted") : t(settings.language, "now.volumePct", { pct: Math.round(settings.volume * 100) })}
-        >
-          <IconVolume size={15} muted={settings.muted} />
-          <span className="hidden sm:inline">{settings.muted ? t(settings.language, "now.muted") : t(settings.language, "now.audio")}</span>
-        </Button>
-
-        {playlistCount > 0 ? (
+        {playlistCount > 1 ? (
           <Button
             variant="secondary"
             size="sm"

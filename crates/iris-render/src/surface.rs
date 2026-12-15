@@ -245,24 +245,29 @@ impl WallpaperSurface {
     }
 
     /// Replace the sampled image. A size change allocates a new texture.
+    /// Upload a decoded RGBA picture.
     pub fn upload(&mut self, image: &DecodedTexture) -> Result<(), Error> {
+        self.upload_rgba(image.width, image.height, &image.rgba)
+    }
+
+    pub fn upload_rgba(&mut self, width: u32, height: u32, rgba: &[u8]) -> Result<(), Error> {
         let limit = self.device.limits().max_texture_dimension_2d;
-        if image.width > limit || image.height > limit {
+        if width > limit || height > limit {
             return Err(Error::Upload(format!(
                 "{}x{} exceeds the device limit of {limit}",
-                image.width, image.height
+                width, height
             )));
         }
-        let (bytes, stride) = pad_rows(image.width, image.height, &image.rgba)?;
+        let (bytes, stride) = pad_rows(width, height, rgba)?;
         let same = matches!(
             self.picture,
-            PictureSize::Rgba { width, height } if width == image.width && height == image.height
+            PictureSize::Rgba { width, height } if width == width && height == height
         );
         if !same {
             self.plane_y = make_texture(
                 &self.device,
-                image.width,
-                image.height,
+                width,
+                height,
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 "iris-rgba",
             );
@@ -270,16 +275,16 @@ impl WallpaperSurface {
             self.plane_v = make_texture(&self.device, 1, 1, wgpu::TextureFormat::R8Unorm, "iris-v");
             self.rebuild_bind();
             self.picture = PictureSize::Rgba {
-                width: image.width,
-                height: image.height,
+                width: width,
+                height: height,
             };
         }
         self.color_mode = MODE_RGBA;
         write_plane(
             &self.queue,
             &self.plane_y,
-            image.width,
-            image.height,
+            width,
+            height,
             stride,
             &bytes,
         );

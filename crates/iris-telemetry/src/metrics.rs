@@ -223,6 +223,9 @@ fn sample_loop(
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::new().with_cpu().with_memory());
     let mut networks = Networks::new_with_refreshed_list();
     let mut last = Instant::now();
+    // The first process sample has no earlier timestamp to compare against,
+    // so sysinfo reports a lifetime average. Publish zero for that sample.
+    let mut warmed = false;
     loop {
         match stop.recv_timeout(interval) {
             Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -237,8 +240,9 @@ fn sample_loop(
         networks.refresh();
         let mut snap = collect(&system, &networks, seconds, read_power());
         let (engine_cpu, engine_ram_used) = collect_engine(&system);
-        snap.engine_cpu = engine_cpu;
+        snap.engine_cpu = if warmed { engine_cpu } else { 0.0 };
         snap.engine_ram_used = engine_ram_used;
+        warmed = true;
         fullscreen.store(probe_fullscreen(), Ordering::Relaxed);
         let rects = outputs.load();
         covered.store(Arc::new(probe_covered(rects.as_ref())));
@@ -296,11 +300,25 @@ fn collect_engine(system: &System) -> (f32, u64) {
     let pid = sysinfo::Pid::from(std::process::id() as usize);
     match system.process(pid) {
         Some(proc) => (
-            unit_interval(proc.cpu_usage() / 100.0),
+            engine_share(proc.cpu_usage(), system.cpus().len()),
             proc.memory(),
         ),
         None => (0.0, 0),
     }
+}
+
+/// Share of the whole machine, `0.0..=1.0`.
+///
+/// sysinfo reports a process as a percent of one core (`100` = one core
+/// busy, `1600` = every core of a 16-core machine). Task Manager shows the
+/// share of every core, so divide by the logical core count before the value
+/// leaves this crate.
+pub fn engine_share(percent_of_one_core: f32, logical_cores: usize) -> f32 {
+    if !percent_of_one_core.is_finite() {
+        return 0.0;
+    }
+    let cores = logical_cores.max(1) as f32;
+    unit_interval(percent_of_one_core / 100.0 / cores)
 }
 
 /// Map a percent in `0..=100` onto `0.0..=1.0`. Non-finite values become `0.0`.
@@ -400,6 +418,19 @@ mod tests {
         assert_eq!(percent_unit(250.0), 1.0);
         assert_eq!(percent_unit(f32::NAN), 0.0);
         assert_eq!(unit_interval(f32::INFINITY), 0.0);
+    }
+
+    #[test]
+    fn engine_cpu_is_a_share_of_every_core() {
+        // One full core on a 16-core machine is 6.25% in Task Manager.
+        assert!((engine_share(100.0, 16) - 0.0625).abs() < 1e-6);
+        assert!((engine_share(50.0, 4) - 0.125).abs() < 1e-6);
+        assert_eq!(engine_share(0.0, 16), 0.0);
+        assert_eq!(engine_share(f32::NAN, 16), 0.0);
+        // A process that saturates every core still reports 100%.
+        assert_eq!(engine_share(1600.0, 16), 1.0);
+        // A missing core count must not divide by zero.
+        assert_eq!(engine_share(100.0, 0), 1.0);
     }
 
     #[test]

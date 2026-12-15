@@ -252,6 +252,26 @@ impl DaemonClient {
     }
 
     /// Ask the daemon to exit, then drop the local stream.
+    /// Change mute or volume of the playing wallpapers.
+    pub async fn set_audio(
+        &self,
+        target: Option<MonitorTarget>,
+        muted: Option<bool>,
+        volume: Option<f32>,
+    ) -> Result<(), ClientError> {
+        let body = self
+            .roundtrip(
+                &IpcCall::SetAudio {
+                    target,
+                    muted,
+                    volume,
+                },
+                CALL_TIMEOUT,
+            )
+            .await?;
+        expect_ack(body)
+    }
+
     pub async fn shutdown_daemon(&self) -> Result<(), ClientError> {
         let body = self.roundtrip(&IpcCall::Shutdown, SHUTDOWN_TIMEOUT).await?;
         self.disconnect().await;
