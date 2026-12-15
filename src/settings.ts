@@ -15,7 +15,7 @@ export interface SavedWallpaper {
 export interface ManagerSettings {
   language: Language;
   theme: ThemeMode;
-  /** Hex accent colour. Empty means the built-in Iris violet. */
+  /** Hex accent colour. Empty means the built-in iris periwinkle (--primary). */
   accentColor: string;
   libraryPath: string;
   scale: ScaleMode;
@@ -61,13 +61,13 @@ export interface ManagerSettings {
 /** Ready-made accent colours for the appearance section. */
 export const ACCENT_PRESETS: { label: string; value: string }[] = [
   { label: "Furis", value: "" },
-  { label: "Violet", value: "#7c3aed" },
-  { label: "Ocean", value: "#2563eb" },
-  { label: "Teal", value: "#0d9488" },
-  { label: "Forest", value: "#15803d" },
-  { label: "Amber", value: "#b45309" },
-  { label: "Rose", value: "#e11d48" },
-  { label: "Slate", value: "#475569" },
+  { label: "Cobalt", value: "#2F6BFF" },
+  { label: "Teal", value: "#0E9F8E" },
+  { label: "Moss", value: "#4D7C0F" },
+  { label: "Amber", value: "#C2701A" },
+  { label: "Rose", value: "#D6426A" },
+  { label: "Plum", value: "#8B5CF6" },
+  { label: "Slate", value: "#64748B" },
 ];
 
 export function isHexColour(value: string): boolean {

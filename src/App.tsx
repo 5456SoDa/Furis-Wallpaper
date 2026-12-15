@@ -331,7 +331,7 @@ function App() {
         return;
       }
       const dark = root.classList.contains("dark");
-      const surface = dark ? "#181b21" : "#f7f8fb";
+      const surface = dark ? "#101218" : "#FBFAF7";
       const ink = readableAccent(accent, surface);
       root.style.setProperty("--primary", accent);
       root.style.setProperty(
