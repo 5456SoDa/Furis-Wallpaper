@@ -1672,7 +1672,11 @@ fn import_media_blocking(paths: Vec<String>, library: PathBuf) -> Result<Vec<Str
             fs::File::open(&source).map_err(|err| format!("open {name}: {err}"))?;
         let (destination, mut file) =
             crate::import_url::create_unique(&library, &stem, &extension)?;
-        std::io::copy(&mut source_file, &mut file).map_err(|err| format!("copy {name}: {err}"))?;
+        if let Err(err) = std::io::copy(&mut source_file, &mut file) {
+            drop(file);
+            let _ = fs::remove_file(&destination);
+            return Err(format!("copy {name}: {err}"));
+        }
         added.push(destination.display().to_string());
     }
     Ok(added)
