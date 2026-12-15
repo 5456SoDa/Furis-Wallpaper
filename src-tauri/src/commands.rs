@@ -538,10 +538,11 @@ pub fn allow_media_path(app: tauri::AppHandle, path: String) -> Result<(), Strin
     let resolved = fs::canonicalize(&candidate).unwrap_or(candidate);
     if resolved.is_dir() {
         // Remember for the next startup's static-ish allow.
-        if let Some(parent) = saved_settings_path().parent() {
+        let saved = saved_library_file();
+        if let Some(parent) = saved.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let _ = fs::write(saved_settings_path(), resolved.display().to_string());
+        let _ = fs::write(saved, resolved.display().to_string());
     }
     let scope = app.asset_protocol_scope();
     if resolved.is_dir() {
@@ -563,6 +564,12 @@ pub(crate) fn allow_saved_library(app: &tauri::AppHandle) {
     let Some(path) = saved_library_candidate() else {
         return;
     };
+    if !fs::symlink_metadata(&path)
+        .map(|meta| meta.file_type().is_dir())
+        .unwrap_or(false)
+    {
+        return;
+    }
     let resolved = fs::canonicalize(&path).unwrap_or(path);
     if resolved.is_dir() {
         let _ = app.asset_protocol_scope().allow_directory(&resolved, true);
@@ -570,7 +577,7 @@ pub(crate) fn allow_saved_library(app: &tauri::AppHandle) {
 }
 
 fn saved_library_candidate() -> Option<PathBuf> {
-    let raw = fs::read_to_string(saved_settings_path()).ok()?;
+    let raw = fs::read_to_string(saved_library_file()).ok()?;
     let path = raw.trim();
     if path.is_empty() {
         None
@@ -579,16 +586,12 @@ fn saved_library_candidate() -> Option<PathBuf> {
     }
 }
 
-fn saved_settings_path() -> PathBuf {
-    // The manager stores settings in webview localStorage; this file is
-    // only a startup hint written by allow_media_path when a folder is
-    // picked. Missing file = no hint, which is the common first run.
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("iris").join("library-folder.txt")
+fn saved_library_file() -> PathBuf {
+    // The manager stores settings in webview localStorage; this file lives
+    // under the shared data dir and is only a startup hint written by
+    // allow_media_path when a folder is picked. Missing file = no hint,
+    // which is the common first run.
+    crate::store::data_dir().join("library-folder.txt")
 }
 
 fn pick_library_dir(home: &Path) -> PathBuf {
@@ -1355,10 +1358,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or(0);
-        let path = PathBuf::from(format!(
-            "/tmp/iris-ui-{label}-{}-{nanos}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("iris-ui-{label}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&path).expect("scratch dir");
         path
     }
@@ -1667,14 +1668,11 @@ fn import_media_blocking(paths: Vec<String>, library: PathBuf) -> Result<Vec<Str
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or("wallpaper");
-        let mut destination = library.join(format!("{stem}.{extension}"));
-        let mut count = 1;
-        while destination.exists() {
-            destination = library.join(format!("{stem} ({count}).{extension}"));
-            count += 1;
-        }
-        fs::copy(&source, &destination)
-            .map_err(|err| format!("copy {name}: {err}"))?;
+        let mut source_file =
+            fs::File::open(&source).map_err(|err| format!("open {name}: {err}"))?;
+        let (destination, mut file) =
+            crate::import_url::create_unique(&library, &stem, &extension)?;
+        std::io::copy(&mut source_file, &mut file).map_err(|err| format!("copy {name}: {err}"))?;
         added.push(destination.display().to_string());
     }
     Ok(added)

@@ -1,6 +1,6 @@
 //! Download a direct image or video URL into the local library.
 //!
-//! Only `http` and `https` are accepted. The response must be a known media
+//! Only `https` is accepted. The response must be a known media
 //! type, and the body is capped at 512 MiB. HTML pages are rejected so a
 //! website link has to be the file itself, not a gallery page.
 //!
@@ -213,15 +213,13 @@ fn is_disallowed_v4(v4: std::net::Ipv4Addr) -> bool {
 async fn checked_addresses(
     url: &reqwest::Url,
 ) -> Result<(String, Vec<std::net::SocketAddr>), String> {
-    let host = url
-        .host_str()
-        .ok_or_else(|| "url: the link has no host".to_owned())?;
+    let host = host_for_pinning(url).ok_or_else(|| "url: the link has no host".to_owned())?;
     let port = url.port_or_known_default().unwrap_or(443);
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         // validate_url already rejected a private literal.
-        return Ok((host.to_owned(), vec![std::net::SocketAddr::new(ip, port)]));
+        return Ok((host, vec![std::net::SocketAddr::new(ip, port)]));
     }
-    let addresses: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
+    let addresses: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
         .await
         .map_err(|err| format!("url: cannot resolve {host}: {err}"))?
         .collect();
@@ -231,25 +229,29 @@ async fn checked_addresses(
     if addresses.iter().any(|addr| is_disallowed_ip(addr.ip())) {
         return Err("url: the host resolves to a local or private address".to_owned());
     }
-    Ok((host.to_owned(), addresses))
+    Ok((host, addresses))
+}
+
+fn host_for_pinning(url: &reqwest::Url) -> Option<String> {
+    let host = url.host_str()?;
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    Some(bare.to_owned())
 }
 
 fn validate_url(raw: &str) -> Result<reqwest::Url, String> {
     let url = reqwest::Url::parse(raw.trim()).map_err(|err| format!("url: {err}"))?;
-    if url.scheme() != "http" && url.scheme() != "https" {
-        return Err("url: only http and https links can be downloaded".to_owned());
+    if url.scheme() != "https" {
+        return Err("url: only https links can be downloaded".to_owned());
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err("url: links with a username or password are rejected".to_owned());
     }
-    let host = url
-        .host_str()
-        .ok_or_else(|| "url: the link has no host".to_owned())?;
+    let host = host_for_pinning(&url).ok_or_else(|| "url: the link has no host".to_owned())?;
     let lowered = host.to_ascii_lowercase();
-    let bare = lowered
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(&lowered);
+    let bare = lowered.as_str();
     if bare == "localhost" || bare.ends_with(".localhost") || bare.ends_with(".local") {
         return Err("url: local addresses are rejected".to_owned());
     }
@@ -338,7 +340,11 @@ fn stem_from(path: &str) -> String {
 /// when one is taken. Checking `exists()` first and creating later would
 /// let a pre-planted symlink at that name redirect the download onto its
 /// target; `create_new` refuses instead.
-fn create_unique(directory: &Path, stem: &str, extension: &str) -> Result<(PathBuf, File), String> {
+pub(crate) fn create_unique(
+    directory: &Path,
+    stem: &str,
+    extension: &str,
+) -> Result<(PathBuf, File), String> {
     for index in 0..10_000u32 {
         let name = if index == 0 {
             format!("{stem}.{extension}")
@@ -412,8 +418,8 @@ mod tests {
         assert!(!is_disallowed_ip("2606:4700:4700::1111".parse().unwrap()));
         assert!(is_disallowed_ip("fe80::1".parse().unwrap()));
         assert!(is_disallowed_ip("fd00::1".parse().unwrap()));
-        assert!(validate_url("http://[::ffff:127.0.0.1]/x.png").is_err());
-        assert!(validate_url("http://100.64.0.1/x.png").is_err());
+        assert!(validate_url("https://[::ffff:127.0.0.1]/x.png").is_err());
+        assert!(validate_url("https://100.64.0.1/x.png").is_err());
     }
 
     #[test]
@@ -456,6 +462,21 @@ mod tests {
         drop(file);
         assert_eq!(fs::read(&target).expect("target"), b"keep");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn http_links_are_rejected() {
+        assert!(validate_url("http://example.com/a.png").is_err());
+        assert!(validate_url("https://example.com/a.png").is_ok());
+    }
+
+    #[test]
+    fn ipv6_literal_host_has_no_brackets_for_pinning() {
+        let url = reqwest::Url::parse("https://[2606:4700:4700::1111]/a.png").unwrap();
+        assert_eq!(
+            host_for_pinning(&url).as_deref(),
+            Some("2606:4700:4700::1111")
+        );
     }
 
     #[test]
