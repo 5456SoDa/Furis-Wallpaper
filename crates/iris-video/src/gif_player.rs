@@ -66,10 +66,9 @@ impl GifPlayer {
         if width > 16_384 || height > 16_384 {
             return Err(Error::open(path, "GIF is larger than 16384 px"));
         }
-        let gif = decoder;
         let mut frames = Vec::new();
         let mut total_bytes = 0usize;
-        for frame in gif.into_frames() {
+        for frame in decoder.into_frames() {
             let frame = frame.map_err(|err| Error::open(path, err.to_string()))?;
             let (numer, denom) = frame.delay().numer_denom_ms();
             let millis = if denom == 0 {
