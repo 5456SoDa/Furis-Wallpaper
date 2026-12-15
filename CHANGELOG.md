@@ -6,6 +6,15 @@ Furis uses SemVer: `0.3.x` is a patch line.
 
 ## [Unreleased]
 
+### Changed
+
+- Redesigned interface (Gallery OS): new design tokens and bilingual type
+  system (Anuphan, Bricolage Grotesque, JetBrains Mono), rail + stage shell
+  with transport strip, media-first library gallery, catalogue-style
+  inspector drawer, monitor wall with meters panel, queue-style playlist,
+  indexed flat settings, restyled dialogs and toasts, and plain-language
+  EN/TH copy.
+
 ## [0.3.1] - 2026-12-15
 
 Security, correctness, and branding release. Package names are now `furis`
