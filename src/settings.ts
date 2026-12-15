@@ -74,6 +74,24 @@ export function isHexColour(value: string): boolean {
   return /^#[0-9a-f]{6}$/i.test(value);
 }
 
+export type WindowFinish = "solid" | "frosted" | "acrylic";
+
+export function finishFor(settings: Pick<ManagerSettings, "acrylic" | "glassOpacity">): WindowFinish {
+  if (!settings.acrylic) return "solid";
+  return settings.glassOpacity >= 0.8 ? "acrylic" : "frosted";
+}
+
+export function finishPatch(finish: WindowFinish): { acrylic: boolean; glassOpacity: number } {
+  switch (finish) {
+    case "solid":
+      return { acrylic: false, glassOpacity: 0.8 };
+    case "frosted":
+      return { acrylic: true, glassOpacity: 0.62 };
+    case "acrylic":
+      return { acrylic: true, glassOpacity: 0.85 };
+  }
+}
+
 function hexParts(hex: string): [number, number, number] | null {
   if (!isHexColour(hex)) return null;
   return [
