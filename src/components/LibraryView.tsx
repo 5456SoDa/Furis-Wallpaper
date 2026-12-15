@@ -157,6 +157,7 @@ function RowAction({
   title,
   primary = false,
   active = false,
+  pressed,
   disabled = false,
   onClick,
   children,
@@ -165,6 +166,7 @@ function RowAction({
   title?: string;
   primary?: boolean;
   active?: boolean;
+  pressed?: boolean;
   disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
@@ -173,6 +175,7 @@ function RowAction({
     <button
       type="button"
       aria-label={label}
+      aria-pressed={pressed}
       title={title ?? label}
       disabled={disabled}
       onClick={onClick}
@@ -740,7 +743,7 @@ export function LibraryView({
           </span>
         </button>
         {playable && !slideshowMode ? (
-          <div className="absolute top-2 right-2 flex items-center gap-0.5 rounded-full bg-black/65 p-0.5 opacity-0 transition-opacity duration-[var(--dur-fast)] ease-[var(--ease-out)] group-hover:opacity-100 group-focus-within:opacity-100">
+          <div className="pointer-events-none absolute top-2 right-2 flex items-center gap-0.5 rounded-full bg-black/65 p-0.5 opacity-0 transition-opacity duration-[var(--dur-fast)] ease-[var(--ease-out)] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
             <button
               type="button"
               aria-label={t(language, "lib.apply", { name: entry.name })}
@@ -904,6 +907,7 @@ export function LibraryView({
                     : t(language, "lib.favorite", { name: entry.name })
                 }
                 active={isFav}
+                pressed={isFav}
                 onClick={() => onToggleFavorite(entry)}
               >
                 <IconStar size={14} filled={isFav} />
