@@ -373,6 +373,10 @@ fn read_matrix(reader: &IMFSourceReader, stream: u32, height: u32) -> Matrix {
     }
 }
 
+fn should_scale_decode(target: (u32, u32), native: (u32, u32)) -> bool {
+    target.0 >= 2 && target.1 >= 2 && target.0 <= native.0 && target.1 <= native.1
+}
+
 fn set_nv12(
     reader: &IMFSourceReader,
     stream: u32,
@@ -414,8 +418,7 @@ fn set_nv12(
     if let Some((width, height)) = target {
         let native_w = (native_size >> 32) as u32;
         let native_h = (native_size & 0xffff_ffff) as u32;
-        if width >= 2 && height >= 2 && width <= native_w.max(width) && height <= native_h.max(height)
-        {
+        if should_scale_decode((width, height), (native_w, native_h)) {
             let _ = unsafe { output.SetUINT64(&MF_MT_FRAME_SIZE, packed(width, height)) };
             if unsafe { reader.SetCurrentMediaType(stream, None, &output) }.is_ok() {
                 return Ok(());
@@ -632,19 +635,19 @@ fn open_reader_opt(
     open_reader(attrs, path)
 }
 
-/// Adapter for the decode device: the first non-AMD GPU, else the first GPU.
+/// Adapter for the decode device: the first non-AMD GPU, or `None` when
+/// only AMD GPUs are present.
 ///
 /// The AMD driver faults inside `Map` during hardware-decode readback when
 /// wgpu renders on the same machine (amdxx64.dll, 0xc0000005). Skipping AMD
-/// keeps hardware decode on a second GPU (the usual laptop case) instead of
-/// dropping the whole machine to software decode.
+/// keeps hardware decode on a second GPU (the usual laptop case), and
+/// AMD-only machines fall back to software decode.
 fn hw_adapter() -> Option<windows::Win32::Graphics::Dxgi::IDXGIAdapter> {
     unsafe {
         let factory = windows::Win32::Graphics::Dxgi::CreateDXGIFactory1::<
             windows::Win32::Graphics::Dxgi::IDXGIFactory1,
         >()
         .ok()?;
-        let mut fallback = None;
         let mut index = 0u32;
         while let Ok(adapter) = factory.EnumAdapters(index) {
             index += 1;
@@ -655,11 +658,8 @@ fn hw_adapter() -> Option<windows::Win32::Graphics::Dxgi::IDXGIAdapter> {
             if !amd {
                 return Some(adapter);
             }
-            if fallback.is_none() {
-                fallback = Some(adapter);
-            }
         }
-        fallback
+        None
     }
 }
 
@@ -691,38 +691,33 @@ fn clear_hw_attempt() {
     }
 }
 
-/// True when hardware decode must not be tried.
+/// True when hardware decode is permitted.
 ///
-/// Hardware decode is opt-in with `IRIS_HW_DECODE=1`. The Media Foundation
-/// readback path (`Map` on the decoded D3D11 texture) faults inside the
-/// driver on both the AMD and the NVIDIA adapter of the test machine
-/// (0xc0000005 right after the first hardware frame), and earlier on AMD
-/// (`amdxx64.dll`). Software decode stays the default until that path is
-/// rewritten. A leftover marker from a failed attempt also forces software.
-fn software_decode_forced() -> bool {
-    if std::env::var_os("IRIS_NO_HW_DECODE").is_some() {
-        return true;
-    }
-    if hw_attempt_marker().is_some_and(|path| path.is_file()) {
-        return true;
-    }
-    std::env::var_os("IRIS_HW_DECODE").is_none()
+/// Hardware decode is on by default. `IRIS_NO_HW_DECODE` (any value) or a
+/// leftover `hw-decode-attempt` marker forces software decode. AMD-only
+/// machines also fall back to software decode because `hw_adapter()` returns
+/// `None` there. The old `IRIS_HW_DECODE` opt-in variable is no longer
+/// consulted.
+fn hardware_decode_allowed(no_hw_env: bool, marker_exists: bool) -> bool {
+    !no_hw_env && !marker_exists
 }
 
 fn decode_inner(path: &Path, shared: &Arc<Shared>) -> Result<(), String> {
-    // IRIS_NO_HW_DECODE=1 forces the software path. It is also forced
-    // automatically when the default adapter is AMD: that driver faults
-    // (amdxx64.dll, 0xc0000005) inside Map during hardware decode
+    // Hardware decode is on by default. `IRIS_NO_HW_DECODE` (any value) or
+    // a leftover attempt marker forces software decode. AMD-only machines
+    // fall back to software because hw_adapter() returns None: that driver
+    // faults (amdxx64.dll, 0xc0000005) inside Map during hardware decode
     // readback when the app also renders with wgpu on the same GPU.
-    // Software decode stays stable there; other GPUs keep hardware.
-    let hw = if software_decode_forced() {
-        None
-    } else {
+    let no_hw_env = std::env::var_os("IRIS_NO_HW_DECODE").is_some();
+    let marker_exists = hw_attempt_marker().is_some_and(|path| path.is_file());
+    let hw = if hardware_decode_allowed(no_hw_env, marker_exists) && hw_adapter().is_some() {
         // Leave a marker behind until the first hardware frame arrives. A
         // driver fault inside the attempt then falls back to software on the
         // next start instead of repeating the crash.
         mark_hw_attempt();
         HwDevice::try_new()
+    } else {
+        None
     };
     let hw_frames_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
@@ -1042,5 +1037,20 @@ mod tests {
             decoded,
             "file://server/share/%E0%B9%84%E0%B8%9F%E0%B8%A5%E0%B9%8C.mp4"
         );
+    }
+
+    #[test]
+    fn decode_size_only_scales_down() {
+        assert!(should_scale_decode((1920, 1080), (3840, 2160)));
+        assert!(should_scale_decode((1920, 1080), (1920, 1080)));
+        assert!(!should_scale_decode((3840, 2160), (1920, 1080)));
+        assert!(!should_scale_decode((1, 1080), (1920, 1080)));
+    }
+
+    #[test]
+    fn hardware_decode_is_on_by_default() {
+        assert!(hardware_decode_allowed(false, false));
+        assert!(!hardware_decode_allowed(true, false));
+        assert!(!hardware_decode_allowed(false, true));
     }
 }
