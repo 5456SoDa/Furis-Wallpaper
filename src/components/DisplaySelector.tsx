@@ -331,9 +331,11 @@ export function DisplaySelector({
                           </span>
                           <span className="relative flex min-w-0 flex-col gap-1">
                             <span className="flex min-w-0">
-                              <Badge tone={state.tone} dot className="max-w-full truncate">
-                                {state.label}
-                              </Badge>
+                              <span className="inline-flex min-w-0 max-w-full rounded-full bg-surface-1 p-0.5">
+                                <Badge tone={state.tone} dot className="max-w-full truncate">
+                                  {state.label}
+                                </Badge>
+                              </span>
                             </span>
                             <span
                               className="block truncate text-[11.5px] font-medium text-white"
