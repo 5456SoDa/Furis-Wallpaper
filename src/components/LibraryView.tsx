@@ -1139,7 +1139,6 @@ export function LibraryView({
             <Button
               variant={slideshowMode ? "secondary" : "outline"}
               size="md"
-              aria-pressed={slideshowMode}
               onClick={() => {
                 setSlideshowMode((prev) => !prev);
                 setPicked([]);

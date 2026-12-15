@@ -200,7 +200,6 @@ export function NowPlayingBar({
         <button
           type="button"
           onClick={onToggleMute}
-          aria-pressed={settings.muted}
           aria-label={
             settings.muted
               ? t(settings.language, "now.unmuteDefault")
