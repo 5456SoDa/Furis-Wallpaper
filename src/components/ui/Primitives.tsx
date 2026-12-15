@@ -233,6 +233,7 @@ export function Slider({
   step,
   onChange,
   format,
+  disabled = false,
 }: {
   label: string;
   value: number;
@@ -241,6 +242,7 @@ export function Slider({
   step: number;
   onChange: (value: number) => void;
   format?: (value: number) => string;
+  disabled?: boolean;
 }) {
   const id = useId();
   return (
@@ -260,8 +262,9 @@ export function Slider({
         min={min}
         max={max}
         step={step}
+        disabled={disabled}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="h-1.5 w-full accent-[var(--primary)]"
+        className="h-1.5 w-full accent-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-45"
       />
     </div>
   );

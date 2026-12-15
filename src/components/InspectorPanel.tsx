@@ -228,7 +228,7 @@ export function InspectorPanel({
               {t(settings.language, "lib.folderKind")}
             </dt>
             <dd
-              className="min-w-0 truncate font-mono text-[12.5px] text-foreground"
+              className="min-w-0 truncate text-[12.5px] text-foreground"
               title={folderPath || undefined}
             >
               {folderName}
@@ -278,6 +278,7 @@ export function InspectorPanel({
             min={0}
             max={1}
             step={0.05}
+            disabled={settings.muted}
             onChange={(volume) => onUpdateSettings({ volume })}
             format={(value) =>
               settings.muted ? t(settings.language, "insp.muted") : `${Math.round(value * 100)}%`
