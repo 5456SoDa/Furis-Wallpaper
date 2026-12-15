@@ -31,7 +31,7 @@ cargo fmt --all -- --check
 Run one Cargo command at a time. A second `cargo` against the same `target/`
 directory races the build.
 
-The workspace `rust-version` is 1.80. A full build of `iris-web` and the Tauri
+The workspace `rust-version` is 1.85. A full build of `iris-web` and the Tauri
 shell needs Rust 1.85 or newer because `wry` 0.57 declares that floor. Use a
 current stable toolchain.
 

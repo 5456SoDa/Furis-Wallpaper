@@ -198,7 +198,9 @@ cp ~/.local/bin/furis-daemon ~/.local/bin/furis-daemon.prev
 
 Windows is supported as a secondary platform. Build with the MSVC toolchain
 (`cargo build --release -p furis-daemon` and `bun run tauri build`), keep
-`furis-daemon.exe` next to `furis.exe`, and run `furis.exe`. Video and GIF play in
-WebView2 inside a window that is parented behind the desktop icons; the
-Windows 11 24H2 desktop layout is handled, and the engine recreates its
-windows when Explorer restarts. No extension is needed.
+`furis-daemon.exe` next to `furis.exe`, and run `furis.exe`. Video is decoded
+with Media Foundation and GIF with the `image` decoder, then drawn through wgpu
+in a borderless window parented behind the desktop icons (web wallpapers render
+in WebView2). The Windows 11 24H2 desktop layout is handled, and the engine
+recreates its windows when Explorer restarts. No extension is needed. Video
+playback on Windows has no audio by design.

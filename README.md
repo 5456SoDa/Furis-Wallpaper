@@ -135,7 +135,7 @@ bun run build
 bun test
 ```
 
-`cargo test --offline --lib` exercises the engine crates without opening a webview or compositor. `cargo test --offline -p furis --lib` covers the Tauri manager commands, URL importer, Safe Mode, and store tests. `bun test` runs the frontend unit tests (`src/*.test.ts`). Pushing a `v*` tag triggers [`.github/workflows/binaries.yml`](.github/workflows/binaries.yml), which runs the same checks and publishes the Windows and Linux artifacts.
+`cargo test --offline --lib` exercises the engine crates without opening a webview or compositor. `cargo test --offline -p furis --lib` covers the Tauri manager commands, URL importer, Safe Mode, and store tests. `bun test` runs the frontend unit tests (`src/*.test.ts`). Pushing a `v*` tag triggers [`.github/workflows/binaries.yml`](.github/workflows/binaries.yml), which runs the test suite (engine tests, manager tests, and `bun test`) and publishes the Windows and Linux artifacts.
 
 ## 🗺 Roadmap
 

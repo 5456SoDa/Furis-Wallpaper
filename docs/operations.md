@@ -59,9 +59,12 @@ ss -lx | grep iris.sock
 
 ## Logs
 
-The daemon writes tracing to stderr. The filter is the config default, `info`.
-`init_logging` does not read `RUST_LOG`. A second subscriber in the same
-process returns `Error::LogInit`.
+The daemon writes tracing to stderr and mirrors every line to a daily log file,
+`furis-daemon-<YYYY-MM-DD>.log`, inside `log_dir()`:
+`%LOCALAPPDATA%\iris\logs` on Windows, `$XDG_STATE_HOME/iris/logs` on Linux,
+or `<temp>/iris/logs` when neither variable is set. The filter is the config
+default, `info`. `init_logging` does not read `RUST_LOG`. A second subscriber
+in the same process returns `Error::LogInit`.
 
 Library tests call `run_with` and do not install the subscriber, so a test
 binary can own logging itself.

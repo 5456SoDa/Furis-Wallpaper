@@ -101,7 +101,9 @@ where `bundle.externalBin` expects it. Dev mode is `bun run tauri dev`, which
 starts Vite on port 1420 and then the manager; build the sidecar once with
 `bun run sidecar` if the daemon is not already on `PATH`.
 
-Frontend unit tests:/n/n```bash
+Frontend unit tests:
+
+```bash
 bun test
 ```
 
