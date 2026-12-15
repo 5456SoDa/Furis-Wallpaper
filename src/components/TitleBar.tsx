@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minus, Square, X } from "lucide-react";
 import { t, type Language } from "../i18n";
+import { FurisMark } from "./ui/Icons";
 
 /**
  * Custom title bar for the frameless transparent window.
  * Drag with data-tauri-drag-region; min/max/close use Lucide at
- * stroke-width 1.5 (spek v2.0). Hidden in a plain browser preview.
+ * stroke-width 1.5. Hidden in a plain browser preview.
  */
 export function TitleBar({ language }: { language: Language }) {
   const [maximized, setMaximized] = useState(false);
@@ -30,25 +31,26 @@ export function TitleBar({ language }: { language: Language }) {
   const win = getCurrentWindow();
 
   const btn =
-    "flex size-11 shrink-0 items-center justify-center text-foreground/70 transition-colors hover:bg-white/10 hover:text-foreground";
+    "flex h-8 w-10 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground";
 
   return (
     <div
       data-tauri-drag-region
-      className="flex h-11 shrink-0 items-stretch justify-between select-none"
+      className="flex h-10 shrink-0 items-center justify-between select-none"
       role="banner"
       aria-label="Furis"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2 pr-2 pl-3" data-tauri-drag-region>
-        <img src="/icon-128.png" alt="" width={18} height={18} className="pointer-events-none rounded" />
-        <span className="pointer-events-none truncate text-xs font-semibold tracking-wide text-foreground">
+        <FurisMark size={18} className="pointer-events-none shrink-0" />
+        <span className="pointer-events-none truncate font-display text-[13px] leading-none font-semibold tracking-[-0.01em] text-foreground">
           Furis
         </span>
-        <span className="pointer-events-none hidden text-xs text-muted-foreground sm:inline">
-          · {t(language, "nav.studio")}
+        <span aria-hidden="true" className="pointer-events-none h-3 w-px shrink-0 bg-border" />
+        <span className="pointer-events-none hidden truncate text-xs text-muted-foreground sm:inline">
+          {t(language, "nav.studio")}
         </span>
       </div>
-      <div className="flex shrink-0 items-stretch">
+      <div className="flex shrink-0 items-center">
         <button
           type="button"
           aria-label={t(language, "win.minimize")}
@@ -68,7 +70,7 @@ export function TitleBar({ language }: { language: Language }) {
         <button
           type="button"
           aria-label={t(language, "win.close")}
-          className={`${btn} hover:bg-[#d92b2b] hover:text-white`}
+          className={`${btn} hover:bg-[#D92B2B] hover:text-white`}
           onClick={() => void win.hide().catch(() => {})}
         >
           <X size={16} strokeWidth={1.5} />
