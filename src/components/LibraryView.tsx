@@ -36,6 +36,7 @@ import {
   SegmentedControl,
 } from "./ui/Primitives";
 import { WorkshopView } from "./WorkshopView";
+import { WORKSHOP_ENABLED, parentDir } from "../workshop";
 
 interface LibraryViewProps {
   language: Language;
@@ -503,7 +504,11 @@ export function LibraryView({
         <WorkshopView
           language={language}
           onClose={() => setShowWorkshop(false)}
-          onInstalled={() => void openFolder(folder, false)}
+          onInstalled={(path) => {
+            setShowWorkshop(false);
+            const dir = parentDir(path);
+            if (dir) void openFolder(dir, false);
+          }}
         />
       ) : null}
       {/* Glass Folder Address & Breadcrumbs Bar */}
@@ -558,14 +563,16 @@ export function LibraryView({
         >
           {t(language, "lib.default")}
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setShowWorkshop(true)}
-          title={t(language, "workshop.subtitle")}
-        >
-          {t(language, "workshop.button")}
-        </Button>
+        {WORKSHOP_ENABLED ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setShowWorkshop(true)}
+            title={t(language, "workshop.subtitle")}
+          >
+            {t(language, "workshop.button")}
+          </Button>
+        ) : null}
 
         <div className="relative min-w-[180px] flex-1 sm:max-w-72">
           <IconSearch

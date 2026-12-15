@@ -1543,6 +1543,15 @@ mod tests {
         assert!(fresh.exists());
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn workshop_args_require_https_and_64_hex_sha256() {
+        let sha = "a".repeat(64);
+        assert!(validate_workshop_args("https://example.com/a.png", &sha).is_ok());
+        assert!(validate_workshop_args("http://example.com/a.png", &sha).is_err());
+        assert!(validate_workshop_args("https://example.com/a.png", "abc").is_err());
+        assert!(validate_workshop_args("https://example.com/a.png", &"g".repeat(64)).is_err());
+    }
 }
 
 /// Folder holding the daemon's daily log files.
@@ -1735,6 +1744,16 @@ fn validate_workshop_catalog(value: &serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_workshop_args(url: &str, sha256: &str) -> Result<(), String> {
+    if !url.trim().starts_with("https://") {
+        return Err("workshop: only https links can be installed".to_owned());
+    }
+    if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("workshop: sha256 must be 64 hex characters".to_owned());
+    }
+    Ok(())
+}
+
 /// Download one Workshop item through the guarded URL importer, then check
 /// its SHA-256 against the catalog. A mismatch deletes the file.
 #[tauri::command]
@@ -1744,6 +1763,7 @@ pub async fn workshop_install(
 ) -> Result<crate::import_url::ImportedMedia, String> {
     use sha2::Digest;
 
+    validate_workshop_args(&url, &sha256)?;
     let imported = crate::import_url::import_media_url(url).await?;
     let digest = {
         let mut file =

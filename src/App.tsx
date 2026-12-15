@@ -28,6 +28,7 @@ import { TopBar } from "./components/TopBar";
 import { Button, ErrorBanner } from "./components/ui/Primitives";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useDaemonPolling } from "./hooks/useDaemonStore";
+import { useFocusTrap } from "./hooks/useFocusTrap";
 import { useWallpaper } from "./hooks/useWallpaper";
 import { TitleBar } from "./components/TitleBar";
 import { useDaemonStore, useSettingsStore, useToastStore, useUiStore } from "./store";
@@ -142,6 +143,8 @@ function App() {
   const detailOpen = useUiStore((s) => s.detailOpen);
   const setDetailOpen = setDetailOpenStore;
   const lastCardRef = useRef<Element | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(drawerRef, detailOpen);
   const [countdownSeconds, setCountdownSeconds] = useState<number | null>(null);
 
   const pointerAt = useRef(0);
@@ -993,7 +996,7 @@ function App() {
           {detailOpen && inspection ? (
             <div className="fixed inset-x-0 bottom-0 z-40" style={{ top: 44 }}>
               <div aria-hidden="true" className="absolute inset-0 bg-black/40" onClick={() => { setDetailOpen(false); (lastCardRef.current as HTMLElement | null)?.focus?.(); }} />
-              <div style={{ width: "min(var(--detail-w), 92vw)" }} className="absolute inset-y-0 right-0">
+              <div ref={drawerRef} style={{ width: "min(var(--detail-w), 92vw)" }} className="absolute inset-y-0 right-0">
                 <InspectorPanel
                   inspection={inspection}
                   scope={scope}

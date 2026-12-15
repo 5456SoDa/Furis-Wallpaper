@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, workshopCatalog, workshopInstall, type WorkshopCatalogItem } from "../api";
+import { useFocusTrap } from "../hooks/useFocusTrap";
 import { t, type Language } from "../i18n";
 import { Button } from "./ui/Primitives";
 import { IconClose, IconRefresh } from "./ui/Icons";
@@ -10,7 +11,7 @@ const CATALOG_URL: string = String(import.meta.env.VITE_WORKSHOP_CATALOG_URL ?? 
 interface WorkshopViewProps {
   language: Language;
   onClose: () => void;
-  onInstalled: () => void;
+  onInstalled: (path: string) => void;
 }
 
 function formatBytes(bytes?: number): string {
@@ -25,11 +26,23 @@ export function WorkshopView({ language, onClose, onInstalled }: WorkshopViewPro
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [installError, setInstallError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   const load = useCallback(async () => {
     if (!CATALOG_URL) return;
     setItems(null);
     setError(null);
+    setInstallError(null);
     try {
       const catalog = await workshopCatalog(CATALOG_URL);
       setItems(Array.isArray(catalog.items) ? catalog.items : []);
@@ -46,12 +59,13 @@ export function WorkshopView({ language, onClose, onInstalled }: WorkshopViewPro
     const id = item.id || item.url;
     setBusyId(id);
     setNotice(null);
+    setInstallError(null);
     try {
-      await workshopInstall(item.url, item.sha256);
+      const media = await workshopInstall(item.url, item.sha256);
       setNotice(t(language, "workshop.installed", { title: item.title || item.url }));
-      onInstalled();
+      onInstalled(media.path);
     } catch (err) {
-      setError(errorText(err));
+      setInstallError(errorText(err));
     } finally {
       setBusyId(null);
     }
@@ -64,7 +78,10 @@ export function WorkshopView({ language, onClose, onInstalled }: WorkshopViewPro
       aria-modal="true"
       aria-label={t(language, "workshop.title")}
     >
-      <div className="glass-panel flex max-h-[78vh] w-full max-w-3xl flex-col overflow-hidden rounded-[var(--radius-lg)] border shadow-[var(--shadow-overlay)]">
+      <div
+        ref={dialogRef}
+        className="glass-panel flex max-h-[78vh] w-full max-w-3xl flex-col overflow-hidden rounded-[var(--radius-lg)] border shadow-[var(--shadow-overlay)]"
+      >
         <header className="flex items-start justify-between gap-3 border-b border-border px-5 py-3.5">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-foreground">{t(language, "workshop.title")}</h2>
@@ -150,6 +167,7 @@ export function WorkshopView({ language, onClose, onInstalled }: WorkshopViewPro
             </ul>
           )}
           {notice ? <p className="mt-3 text-xs text-success">{notice}</p> : null}
+          {installError ? <p className="mt-2 text-xs text-destructive">{installError}</p> : null}
         </div>
       </div>
     </div>
