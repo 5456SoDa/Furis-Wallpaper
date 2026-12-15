@@ -91,11 +91,14 @@ jobs:
       - name: Build the frontend
         run: bun run build
 
+      - name: Run frontend tests
+        run: bun test
+
       - name: Run engine tests
         run: cargo test --lib
 
-      - name: Run manager (lumora) library tests
-        run: cargo test -p lumora --lib
+      - name: Run manager (furis) library tests
+        run: cargo test -p furis --lib
 
       - name: Audit dependencies (advisory, non-blocking)
         continue-on-error: true
@@ -172,11 +175,11 @@ jobs:
       - name: Upload Linux binaries
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: iris-linux-x86_64
+          name: furis-linux-x86_64
           if-no-files-found: error
           path: |
-            target/release/lumora
-            target/release/lumora-daemon
+            target/release/furis
+            target/release/furis-daemon
             target/release/bundle/deb/*.deb
 
   windows:
@@ -207,11 +210,11 @@ jobs:
       - name: Upload Windows binaries
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: iris-windows-x86_64
+          name: furis-windows-x86_64
           if-no-files-found: error
           path: |
-            target/release/lumora.exe
-            target/release/lumora-daemon.exe
+            target/release/furis.exe
+            target/release/furis-daemon.exe
             target/release/bundle/nsis/*.exe
 
   release:

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Sample lumora-daemon memory over a long run to spot a leak.
+  Sample furis-daemon memory over a long run to spot a leak.
 
 .DESCRIPTION
   Appends one row per sample to a CSV: timestamp, pid, working set MB,
@@ -9,8 +9,8 @@
   this only reads process counters.
 
 .EXAMPLE
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\iris-memory-watch.ps1
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\iris-memory-watch.ps1 -Minutes 5 -EverySeconds 30
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\furis-memory-watch.ps1
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\furis-memory-watch.ps1 -Minutes 5 -EverySeconds 30
 #>
 param(
     [string]$Out = "$env:LOCALAPPDATA\iris\logs\memory-watch.csv",
@@ -26,9 +26,9 @@ if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path
 if (-not (Test-Path $Out)) {
     "timestamp,pid,working_set_mb,private_mb,handles,threads" | Set-Content -Path $Out -Encoding UTF8
 }
-Write-Host "Watching lumora-daemon every ${EverySeconds}s -> $Out (Ctrl+C to stop)"
+Write-Host "Watching furis-daemon every ${EverySeconds}s -> $Out (Ctrl+C to stop)"
 while ($true) {
-    foreach ($p in Get-Process -Name "lumora-daemon" -ErrorAction SilentlyContinue) {
+    foreach ($p in Get-Process -Name "furis-daemon" -ErrorAction SilentlyContinue) {
         $ws = [math]::Round($p.WorkingSet64 / 1MB, 2)
         $priv = [math]::Round($p.PrivateMemorySize64 / 1MB, 2)
         $row = "{0},{1},{2},{3},{4},{5}" -f (Get-Date).ToString("s"), $p.Id, $ws, $priv, $p.Handles, (Get-Process -Id $p.Id -ErrorAction SilentlyContinue).Threads.Count

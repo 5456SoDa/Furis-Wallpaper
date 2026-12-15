@@ -20,7 +20,7 @@ if (!host) {
 }
 const triple = host.replace("host:", "").trim();
 
-const args = ["build", "-p", "lumora-daemon"];
+const args = ["build", "-p", "furis-daemon"];
 if (profile === "release") {
   args.push("--release");
 }
@@ -29,8 +29,8 @@ try {
   execFileSync("cargo", args, { cwd: root, stdio: "inherit" });
 } catch (error) {
   console.error(
-    "prepare-sidecar: the daemon build failed. A running Iris locks " +
-      `target/${profile}/furis-daemon, so close Lumora and furis-daemon, then run this again.`,
+    "prepare-sidecar: the daemon build failed. A running Furis locks " +
+      `target/${profile}/furis-daemon, so close Furis and furis-daemon, then run this again.`,
   );
   process.exit(typeof error.status === "number" ? error.status : 1);
 }

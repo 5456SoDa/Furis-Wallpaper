@@ -133,7 +133,7 @@ async fn spawn_lumora_daemon() -> Result<(), String> {
     match try_spawn(Command::new("furis-daemon")) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(format!(
-            "furis-daemon was not found next to this app or on PATH ({err}). Build it with `cargo build -p furis-daemon` and place it next to the Iris executable."
+            "furis-daemon was not found next to this app or on PATH ({err}). Build it with `cargo build -p furis-daemon` and place it next to the Furis executable."
         )),
         Err(err) => Err(format!("failed to spawn furis-daemon: {err}")),
     }

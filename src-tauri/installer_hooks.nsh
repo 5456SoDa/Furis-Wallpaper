@@ -21,12 +21,18 @@
   ; A normal uninstall own the running $INSTDIR, so it always cleans up.
   ; When Lumora does not exist yet, still keep the saved wallpaper aside
   ; in $TEMP so the new installer can put it back (see IrisBackupActive).
-  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Lumora" "InstallLocation"
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Furis" "InstallLocation"
+  ${If} $0 == ""
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Lumora" "InstallLocation"
+  ${EndIf}
   StrCmp $0 "" iris_cleanup_keep
   StrCpy $1 $0 1
   StrCmp $1 '"' 0 +2
     StrCpy $0 $0 -1 1
   StrCmp $0 "$INSTDIR" iris_cleanup_keep
+  ${If} ${FileExists} "$0\furis.exe"
+    Goto iris_cleanup_done
+  ${EndIf}
   ${If} ${FileExists} "$0\lumora.exe"
     Goto iris_cleanup_done
   ${EndIf}
@@ -62,7 +68,7 @@
   !insertmacro IrisUninstallCleanup
 !macroend
 
-; Stop a running lumora-daemon (and the old iris-daemon) before files are replaced.
+; Stop a running furis-daemon (and the legacy lumora-daemon and iris-daemon) before files are replaced.
 ; An old daemon keeps its deleted exe locked and keeps answering the IPC
 ; pipe, so the new manager thinks the engine is up and never starts the
 ; new one. taskkill needs no admin for a daemon this user started; when

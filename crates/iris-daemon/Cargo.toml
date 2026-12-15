@@ -1,6 +1,6 @@
 [package]
-name = "lumora-daemon"
-description = "Lumora wallpaper daemon: IPC server, monitor lifecycle, and the frame loop."
+name = "furis-daemon"
+description = "Furis wallpaper daemon: IPC server, monitor lifecycle, and the frame loop."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

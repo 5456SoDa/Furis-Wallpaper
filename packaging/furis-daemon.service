@@ -1,11 +1,11 @@
 [Unit]
-Description=Lumora live wallpaper
+Description=Furis live wallpaper
 After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/lumora-daemon
+ExecStart=%h/.local/bin/furis-daemon
 Restart=on-failure
 RestartSec=2
 

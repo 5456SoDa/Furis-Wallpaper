@@ -28,7 +28,7 @@ pub fn log_dir() -> std::path::PathBuf {
 
 /// Today's rotating daemon log file inside [`log_dir`].
 pub fn log_file() -> std::path::PathBuf {
-    log_dir().join(format!("lumora-daemon-{}.log", date_stamp()))
+    log_dir().join(format!("furis-daemon-{}.log", date_stamp()))
 }
 
 fn date_stamp() -> String {
@@ -52,7 +52,7 @@ fn date_stamp() -> String {
 
 /// Install a stderr [`tracing`] subscriber from `config`.
 ///
-/// The filter string is an `EnvFilter` directive (`info`, `lumora_daemon=debug`).
+/// The filter string is an `EnvFilter` directive (`info`, `furis_daemon=debug`).
 /// This function does not read `RUST_LOG`. A second call returns
 /// [`Error::LogInit`] because the subscriber is process-global.
 pub fn init(config: &LogConfig) -> Result<(), Error> {

@@ -1,4 +1,4 @@
-# Lumora usage probe
+# Furis usage probe
 #
 # Measures the real cost of the manager and the background engine over a
 # window of time. Run it once per scenario from the plan:
@@ -10,7 +10,7 @@
 
 param(
   [int]$Seconds = 60,
-  [string[]]$Names = @("lumora", "lumora-daemon")
+  [string[]]$Names = @("furis", "furis-daemon")
 )
 
 $ErrorActionPreference = "Stop"

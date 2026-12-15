@@ -60,7 +60,7 @@ export interface ManagerSettings {
 
 /** Ready-made accent colours for the appearance section. */
 export const ACCENT_PRESETS: { label: string; value: string }[] = [
-  { label: "Iris", value: "" },
+  { label: "Furis", value: "" },
   { label: "Violet", value: "#7c3aed" },
   { label: "Ocean", value: "#2563eb" },
   { label: "Teal", value: "#0d9488" },

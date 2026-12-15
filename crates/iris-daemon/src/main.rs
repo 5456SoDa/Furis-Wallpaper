@@ -3,7 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    if let Err(err) = lumora_daemon::run() {
+    if let Err(err) = furis_daemon::run() {
         eprintln!("furis-daemon: {err}");
         std::process::exit(1);
     }

@@ -130,7 +130,7 @@ async fn fetch(start: reqwest::Url) -> Result<reqwest::Response, String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(180))
-        .user_agent(concat!("Lumora/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Furis/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|err| format!("download: {err}"))?;
     let mut url = start;
@@ -144,7 +144,7 @@ async fn fetch(start: reqwest::Url) -> Result<reqwest::Response, String> {
             reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(180))
-                .user_agent(concat!("Lumora/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("Furis/", env!("CARGO_PKG_VERSION")))
                 .resolve_to_addrs(&host, &addresses)
                 .build()
                 .map_err(|err| format!("download: {err}"))?
