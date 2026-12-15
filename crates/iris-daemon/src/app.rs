@@ -2309,6 +2309,15 @@ impl App {
                 apply_to(&mut slot.config);
             }
         }
+        let desktop_hit = match target {
+            None => true,
+            Some(target) => self.desktop_matches(target),
+        };
+        if desktop_hit {
+            if let Some(slot) = &mut self.desktop {
+                apply_to(&mut slot.config);
+            }
+        }
         Ok(ResponseBody::Ack)
     }
 
