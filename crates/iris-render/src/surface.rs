@@ -51,6 +51,10 @@ enum PictureSize {
     Yuv { width: u32, height: u32, mode: f32 },
 }
 
+fn rgba_picture_matches(picture: &PictureSize, width: u32, height: u32) -> bool {
+    matches!(picture, PictureSize::Rgba { width: w, height: h } if *w == width && *h == height)
+}
+
 impl WallpaperSurface {
     pub(crate) fn new(
         device: Arc<wgpu::Device>,
@@ -245,11 +249,11 @@ impl WallpaperSurface {
     }
 
     /// Replace the sampled image. A size change allocates a new texture.
-    /// Upload a decoded RGBA picture.
     pub fn upload(&mut self, image: &DecodedTexture) -> Result<(), Error> {
         self.upload_rgba(image.width, image.height, &image.rgba)
     }
 
+    /// Upload a decoded RGBA picture. Reallocates the texture when the size changes.
     pub fn upload_rgba(&mut self, width: u32, height: u32, rgba: &[u8]) -> Result<(), Error> {
         let limit = self.device.limits().max_texture_dimension_2d;
         if width > limit || height > limit {
@@ -259,10 +263,7 @@ impl WallpaperSurface {
             )));
         }
         let (bytes, stride) = pad_rows(width, height, rgba)?;
-        let same = matches!(
-            self.picture,
-            PictureSize::Rgba { width, height } if width == width && height == height
-        );
+        let same = rgba_picture_matches(&self.picture, width, height);
         if !same {
             self.plane_y = make_texture(
                 &self.device,
@@ -822,4 +823,19 @@ fn pad_rows(width: u32, height: u32, rgba: &[u8]) -> Result<(Vec<u8>, u32), Erro
         dest.copy_from_slice(source);
     }
     Ok((out, stride))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{rgba_picture_matches, PictureSize};
+
+    #[test]
+    fn rgba_upload_reallocates_when_size_changes() {
+        let placeholder = PictureSize::Rgba { width: 1, height: 1 };
+        assert!(!rgba_picture_matches(&placeholder, 1920, 1080));
+        let same = PictureSize::Rgba { width: 1920, height: 1080 };
+        assert!(rgba_picture_matches(&same, 1920, 1080));
+        let yuv = PictureSize::Yuv { width: 1920, height: 1080, mode: 0.0 };
+        assert!(!rgba_picture_matches(&yuv, 1920, 1080));
+    }
 }
