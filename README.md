@@ -31,7 +31,7 @@ Furis is a local live wallpaper engine for Windows 11 and Linux that renders vid
 | --- | --- |
 | **Library**<br/>![Library view](docs/images/studio.png)<br/>Browse local folders, packages, scenes, video, GIFs, and stills. | **Displays & telemetry**<br/>![Displays and telemetry view](docs/images/displays.png)<br/>Monitor layout, live CPU/memory, and per-display controls. |
 | **Playlist & rotation**<br/>![Playlist view](docs/images/playlist.png)<br/>Rotate wallpapers on a timer with optional shuffle. | **Settings**<br/>![Settings view](docs/images/settings.png)<br/>Playback defaults, FPS caps, power policy, and GNOME integration. |
-| **Import from URL**<br/>![Import from URL view](docs/images/import-url.png)<br/>Fetch direct HTTPS images and videos into `Pictures/Furis/Imports`. | **Note**<br/>These screenshots were captured from an earlier UI revision. Fresh captures will replace them in a later update. |
+| **Import from URL**<br/>![Import from URL view](docs/images/import-url.png)<br/>Fetch direct HTTPS images and videos into `Pictures/Furis/Imports`. | **Note**<br/>Captured from the 0.4.0 build in dark theme at 1280×800. |
 
 ## 🚀 Download
 
@@ -143,7 +143,7 @@ bun test
 - [ ] Auto-update
 - [ ] Workshop catalog signing and uninstall flow
 - [ ] Linux lock / suspend probe
-- [ ] Fresh screenshots from the current UI
+- [x] Fresh screenshots from the current UI (0.4.0)
 
 ## 📚 Documentation
 
