@@ -326,7 +326,7 @@ export function PlaylistPanel({
                       </IconButton>
                       <IconButton
                         size="sm"
-                        label={`Move ${item.title} up`}
+                        label={t(language, "playlist.moveUp", { title: item.title })}
                         disabled={index === 0}
                         onClick={() => move(index, -1)}
                       >
@@ -334,7 +334,7 @@ export function PlaylistPanel({
                       </IconButton>
                       <IconButton
                         size="sm"
-                        label={`Move ${item.title} down`}
+                        label={t(language, "playlist.moveDown", { title: item.title })}
                         disabled={index === settings.playlist.length - 1}
                         onClick={() => move(index, 1)}
                       >
@@ -342,8 +342,8 @@ export function PlaylistPanel({
                       </IconButton>
                       <button
                         type="button"
-                        aria-label={`Remove ${item.title} from queue`}
-                        title={`Remove ${item.title} from queue`}
+                        aria-label={t(language, "playlist.removeItem", { title: item.title })}
+                        title={t(language, "playlist.removeItem", { title: item.title })}
                         onClick={() => removeAt(index)}
                         className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-muted-foreground transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:bg-destructive-tint hover:text-destructive"
                       >
@@ -464,7 +464,11 @@ export function PlaylistPanel({
                       <IconButton
                         size="sm"
                         disabled={queued}
-                        label={queued ? `${item.title} in queue` : `Add ${item.title} to queue`}
+                        label={
+                          queued
+                            ? t(language, "playlist.inQueue", { title: item.title })
+                            : t(language, "playlist.addToQueue", { title: item.title })
+                        }
                         onClick={() => enqueue(item)}
                       >
                         {queued ? <IconCheck size={14} /> : <IconPlus size={14} />}
@@ -515,7 +519,11 @@ export function PlaylistPanel({
                       <IconButton
                         size="sm"
                         disabled={queued}
-                        label={queued ? `${item.title} in queue` : `Queue ${item.title}`}
+                        label={
+                          queued
+                            ? t(language, "playlist.inQueue", { title: item.title })
+                            : t(language, "playlist.addToQueue", { title: item.title })
+                        }
                         onClick={() => enqueue(item)}
                       >
                         {queued ? <IconCheck size={14} /> : <IconPlus size={14} />}

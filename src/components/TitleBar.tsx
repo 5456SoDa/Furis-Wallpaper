@@ -54,6 +54,7 @@ export function TitleBar({ language }: { language: Language }) {
         <button
           type="button"
           aria-label={t(language, "win.minimize")}
+          title={t(language, "win.minimize")}
           className={btn}
           onClick={() => void win.minimize().catch(() => {})}
         >
@@ -62,6 +63,7 @@ export function TitleBar({ language }: { language: Language }) {
         <button
           type="button"
           aria-label={maximized ? t(language, "win.restore") : t(language, "win.maximize")}
+          title={maximized ? t(language, "win.restore") : t(language, "win.maximize")}
           className={btn}
           onClick={() => void win.toggleMaximize().catch(() => {})}
         >
@@ -70,6 +72,7 @@ export function TitleBar({ language }: { language: Language }) {
         <button
           type="button"
           aria-label={t(language, "win.close")}
+          title={t(language, "win.close")}
           className={`${btn} hover:bg-[#D92B2B] hover:text-white`}
           onClick={() => void win.hide().catch(() => {})}
         >

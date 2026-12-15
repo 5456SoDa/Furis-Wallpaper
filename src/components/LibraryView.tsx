@@ -1039,13 +1039,13 @@ export function LibraryView({
                           void openFolder(crumb.path);
                         }}
                         title={crumb.path}
-                        className={`max-w-[160px] truncate rounded-[var(--radius-xs)] px-1.5 py-1 font-mono text-[13px] leading-[1.3] transition-colors duration-[var(--dur-fast)] ${
+                        className={`inline-flex min-h-8 max-w-[160px] items-center rounded-[var(--radius-xs)] px-1.5 py-1 font-mono text-[13px] leading-[1.3] transition-colors duration-[var(--dur-fast)] ${
                           isLast
                             ? "font-medium text-foreground"
                             : "text-muted-foreground hover:bg-surface-3 hover:text-foreground"
                         }`}
                       >
-                        {crumb.label}
+                        <span className="truncate">{crumb.label}</span>
                       </button>
                     </span>
                   );
@@ -1057,7 +1057,7 @@ export function LibraryView({
                   setPathInput(folder);
                   setEditingPath(true);
                 }}
-                className="shrink-0 rounded-[var(--radius-xs)] px-2 py-1 text-xs font-medium text-primary-ink transition-colors duration-[var(--dur-fast)] hover:bg-primary-tint"
+                className="inline-flex min-h-8 shrink-0 items-center rounded-[var(--radius-xs)] px-2 py-1 text-xs font-medium text-primary-ink transition-colors duration-[var(--dur-fast)] hover:bg-primary-tint"
               >
                 {t(language, "lib.edit")}
               </button>
@@ -1139,6 +1139,7 @@ export function LibraryView({
             <Button
               variant={slideshowMode ? "secondary" : "outline"}
               size="md"
+              aria-pressed={slideshowMode}
               onClick={() => {
                 setSlideshowMode((prev) => !prev);
                 setPicked([]);

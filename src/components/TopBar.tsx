@@ -67,6 +67,7 @@ export function TopBar({
         <button
           type="button"
           aria-label={t(language, "top.openNav")}
+          title={t(language, "top.openNav")}
           onClick={onOpenMobileNav}
           className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-border bg-surface-1 text-foreground transition-colors hover:bg-surface-2 min-[900px]:hidden"
         >

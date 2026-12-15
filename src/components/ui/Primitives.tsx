@@ -24,7 +24,7 @@ const variantClasses: Record<ButtonVariant, string> = {
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: "h-7 px-3 text-xs gap-1.5",
+  sm: "h-8 px-3 text-xs gap-1.5",
   md: "h-[34px] px-4 text-sm gap-2",
   lg: "h-10 px-5 text-sm gap-2",
 };
@@ -138,7 +138,7 @@ export function SegmentedControl<T extends string>({
   ariaLabel: string;
   size?: "sm" | "md";
 }) {
-  const heightCls = size === "sm" ? "h-7 px-2.5 text-xs" : "h-8 px-3 text-sm";
+  const heightCls = size === "sm" ? "h-8 px-2.5 text-xs" : "h-8 px-3 text-sm";
   return (
     <div
       role="radiogroup"

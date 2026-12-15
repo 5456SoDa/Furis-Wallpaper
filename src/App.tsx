@@ -897,14 +897,14 @@ function App() {
             <span className="min-w-0">{t(settings.language, "update.available", { version: latestVersion })}</span>
             <button
               type="button"
-              className="font-medium text-primary-ink hover:underline"
+              className="inline-flex min-h-8 items-center font-medium text-primary-ink hover:underline"
               onClick={() => void openUrl("https://github.com/5456SoDa/Furis-Wallpaper/releases").catch(() => undefined)}
             >
               {t(settings.language, "update.openDownloads")}
             </button>
             <button
               type="button"
-              className="ml-auto text-muted-foreground hover:text-foreground"
+              className="ml-auto inline-flex min-h-8 items-center text-muted-foreground hover:text-foreground"
               onClick={() => setUpdateDismissed(true)}
             >
               {t(settings.language, "update.dismiss")}

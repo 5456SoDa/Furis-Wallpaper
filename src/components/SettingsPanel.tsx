@@ -479,7 +479,7 @@ export function SettingsPanel({
                     key={preset.label}
                     type="button"
                     title={preset.label}
-                    aria-label={`${preset.label} accent`}
+                    aria-label={t(language, "settings.accentPreset", { name: preset.label })}
                     aria-pressed={active}
                     onClick={() => {
                       setAccentDraft(preset.value);
@@ -1004,7 +1004,7 @@ export function SettingsPanel({
             {latestVersion ? (
               <button
                 type="button"
-                className="text-xs font-medium text-primary-ink hover:underline"
+                className="inline-flex min-h-8 items-center text-xs font-medium text-primary-ink hover:underline"
                 onClick={() =>
                   void openUrl(
                     "https://github.com/5456SoDa/Furis-Wallpaper/releases",

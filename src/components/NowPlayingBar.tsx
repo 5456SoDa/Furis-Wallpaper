@@ -174,7 +174,7 @@ export function NowPlayingBar({
                 <button
                   type="button"
                   onClick={() => void onOpenLogs()}
-                  className="shrink-0 text-xs font-medium text-primary-ink hover:underline"
+                  className="inline-flex min-h-8 shrink-0 items-center text-xs font-medium text-primary-ink hover:underline"
                 >
                   {t(settings.language, "now.openLogFolder")}
                 </button>
@@ -200,6 +200,7 @@ export function NowPlayingBar({
         <button
           type="button"
           onClick={onToggleMute}
+          aria-pressed={settings.muted}
           aria-label={
             settings.muted
               ? t(settings.language, "now.unmuteDefault")
