@@ -11,7 +11,7 @@ function baseProps(size: number, props: IconProps) {
     viewBox: "0 0 24 24",
     fill: "none",
     stroke: "currentColor",
-    strokeWidth: 1.65,
+    strokeWidth: 1.75,
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const,
     "aria-hidden": true,
@@ -19,7 +19,7 @@ function baseProps(size: number, props: IconProps) {
   };
 }
 
-export function IrisMark({ size = 28, className = "" }: { size?: number; className?: string }) {
+export function FurisMark({ size = 28, className = "" }: { size?: number; className?: string }) {
   return (
     <svg
       width={size}
@@ -29,18 +29,77 @@ export function IrisMark({ size = 28, className = "" }: { size?: number; classNa
       aria-hidden="true"
       className={className}
     >
-      <rect width="32" height="32" rx="8" fill="url(#irisMarkGrad)" />
-      <circle cx="16" cy="16" r="9.25" stroke="white" strokeWidth="1.5" strokeOpacity="0.88" />
-      <circle cx="16" cy="16" r="5.2" fill="white" fillOpacity="0.22" stroke="white" strokeWidth="1.25" />
-      <circle cx="16" cy="16" r="2.1" fill="#0F0D24" />
-      <circle cx="14.3" cy="14.2" r="0.85" fill="white" />
       <defs>
-        <linearGradient id="irisMarkGrad" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#7A70FF" />
-          <stop offset="0.58" stopColor="#4C3FE0" />
-          <stop offset="1" stopColor="#271C7A" />
+        <linearGradient id="furisMarkGrad" x1="6" y1="4" x2="26" y2="28" gradientUnits="userSpaceOnUse">
+          <stop stopColor="var(--primary, #8C90FF)" />
+          <stop offset="0.55" stopColor="#8C90FF" />
+          <stop offset="1" stopColor="var(--primary-hover, #A3A6FF)" />
         </linearGradient>
       </defs>
+      <g stroke="url(#furisMarkGrad)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M8.46 8.92A9.2 9.2 0 0 1 23.54 8.92" />
+        <path d="M8.46 8.92A9.2 9.2 0 0 1 23.54 8.92" transform="rotate(120 16 16)" />
+        <path d="M8.46 8.92A9.2 9.2 0 0 1 23.54 8.92" transform="rotate(240 16 16)" />
+      </g>
+      <circle cx="16" cy="16" r="2.2" fill="url(#furisMarkGrad)" />
+    </svg>
+  );
+}
+
+export function NavLibrary({ size = 18, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="3.5" y="3.5" width="7.5" height="9" rx="1.75" />
+      <rect x="13" y="3.5" width="7.5" height="5.5" rx="1.75" />
+      <rect x="13" y="11" width="7.5" height="9.5" rx="1.75" />
+      <rect x="3.5" y="14.5" width="7.5" height="6" rx="1.75" />
+    </svg>
+  );
+}
+
+export function NavDisplays({ size = 18, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="2.75" y="4" width="18.5" height="12.5" rx="2" />
+      <path d="M8.5 20h7" />
+      <path d="M12 16.5V20" />
+    </svg>
+  );
+}
+
+export function NavPlaylist({ size = 18, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M4 6.5h12" />
+      <path d="M4 11.5h12" />
+      <path d="M4 16.5h7.5" />
+      <path d="M15.5 13.75l4.75 2.9-4.75 2.9v-5.8z" />
+    </svg>
+  );
+}
+
+export function NavImport({ size = 18, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M12 3.5v10.5" />
+      <path d="M7.75 10l4.25 4.25L16.25 10" />
+      <path d="M4 15.5v2.75A1.75 1.75 0 0 0 5.75 20h12.5A1.75 1.75 0 0 0 20 18.25V15.5" />
+    </svg>
+  );
+}
+
+export function NavSettings({ size = 18, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M4 7h8.5" />
+      <path d="M16.5 7H20" />
+      <circle cx="14.5" cy="7" r="2" />
+      <path d="M4 12h3.5" />
+      <path d="M11.5 12H20" />
+      <circle cx="9.5" cy="12" r="2" />
+      <path d="M4 17h11.5" />
+      <path d="M19.5 17H20" />
+      <circle cx="17.5" cy="17" r="2" />
     </svg>
   );
 }
