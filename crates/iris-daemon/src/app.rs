@@ -304,10 +304,17 @@ pub(crate) fn serve(config: iris_core::DaemonConfig) -> Result<(), Error> {
 }
 
 fn parent_needs_restrict(socket_path: &std::path::Path) -> bool {
+    // Tighten only the shared per-user `iris` dir and the `/tmp/iris-<uid>` fallback.
     socket_path
         .parent()
         .and_then(|p| p.file_name())
-        .is_some_and(|name| name == "iris")
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name == "iris"
+                || name
+                    .strip_prefix("iris-")
+                    .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()))
+        })
 }
 
 fn bind_listener(path: &std::path::Path) -> Result<UnixListener, Error> {
@@ -2382,6 +2389,9 @@ mod tests {
         )));
         assert!(parent_needs_restrict(Path::new("/tmp/iris-1000/iris.sock")));
         assert!(!parent_needs_restrict(Path::new("/tmp/iris-1000.sock")));
+        assert!(!parent_needs_restrict(Path::new(
+            "/tmp/iris-evil/iris.sock"
+        )));
     }
 
     #[test]

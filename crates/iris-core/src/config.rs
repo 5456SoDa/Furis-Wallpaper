@@ -222,7 +222,10 @@ mod tests {
     fn fallback_socket_lives_in_a_private_dir() {
         use std::ffi::OsStr;
         let path = fallback_socket_path(1000);
-        assert_eq!(path, PathBuf::from("/tmp/iris-1000/iris.sock"));
+        assert_eq!(
+            path,
+            std::env::temp_dir().join("iris-1000").join("iris.sock")
+        );
         assert_eq!(
             path.parent().and_then(|p| p.file_name()),
             Some(OsStr::new("iris-1000"))
