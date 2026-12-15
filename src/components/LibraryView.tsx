@@ -178,6 +178,7 @@ export function LibraryView({
   const [editingPath, setEditingPath] = useState(false);
   const [parentFolder, setParentFolder] = useState<string | null>(null);
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<KindFilter>("all");
   const [sortMode, setSortMode] = useState<SortMode>("folders");
@@ -297,6 +298,7 @@ export function LibraryView({
         setPathInput(listing.path);
         setParentFolder(listing.parent);
         setEntries(listing.entries);
+        setTruncated(Boolean(listing.truncated));
         if (remember) onFolderChange?.(listing.path);
         await hydrateThumbs(listing.entries, true);
       } catch (err) {
@@ -820,6 +822,11 @@ export function LibraryView({
       ) : null}
 
       {/* Main Content Region */}
+      {truncated && !loading && filter !== "favorites" ? (
+        <p className="rounded-[var(--radius-sm)] border border-border bg-surface-2 px-3 py-2 text-xs text-muted-foreground">
+          {t(language, "lib.truncated", { count: entries.length })}
+        </p>
+      ) : null}
       {loading && filter !== "favorites" ? (
         <div className="grid gap-3.5" style={{ gridTemplateColumns: `repeat(${Math.max(1, gridCols)}, minmax(0, 1fr))` }}>
           {Array.from({ length: 6 }).map((_, idx) => (

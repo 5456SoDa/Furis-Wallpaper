@@ -14,6 +14,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
     if (!active) return;
     const root = ref.current;
     if (!root) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     root.querySelector<HTMLElement>(FOCUSABLE)?.focus();
 
     const onKey = (event: KeyboardEvent) => {
@@ -34,6 +35,9 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
     };
 
     root.addEventListener("keydown", onKey);
-    return () => root.removeEventListener("keydown", onKey);
+    return () => {
+      root.removeEventListener("keydown", onKey);
+      if (previous?.isConnected) previous.focus();
+    };
   }, [ref, active]);
 }

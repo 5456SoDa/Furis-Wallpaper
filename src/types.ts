@@ -111,6 +111,8 @@ export interface LibraryListing {
   path: string;
   parent: string | null;
   entries: LibraryEntry[];
+  /** True when the folder held more entries than the backend returns at once. */
+  truncated?: boolean;
 }
 
 export interface ExtensionStatus {

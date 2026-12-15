@@ -82,7 +82,7 @@
 
 - [ ] ถอน Furis จาก Windows Settings แล้วตรวจ:
   `HKCU\...\Run` ต้องไม่มี `IrisDaemon` และ `LumoraDaemon`
-  โฟลเดอร์ `%LOCALAPPDATA%\Lumora` หาย และ `%LOCALAPPDATA%\iris\state` หาย
+  โฟลเดอร์ `%LOCALAPPDATA%\Furis` หาย และ `%LOCALAPPDATA%\iris\state` หาย
 - [ ] ติดตั้ง Furis ใหม่อีกครั้งหลังถอน แล้วเปิดโปรแกรมครั้งแรก
   ต้องทำงานได้โดยไม่มีข้อมูลค้างจากรอบก่อน
 

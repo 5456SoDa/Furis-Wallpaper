@@ -68,6 +68,8 @@ pub struct LibraryListing {
     pub parent: Option<String>,
     /// Wallpaper-like children.
     pub entries: Vec<LibraryEntry>,
+    /// True when the folder held more entries than [`LIBRARY_CAP`].
+    pub truncated: bool,
 }
 
 fn owned(state: &State<'_, DaemonClient>) -> DaemonClient {
@@ -624,8 +626,17 @@ pub fn default_library_path() -> String {
 }
 
 /// Ping the daemon and spawn it when the socket is down.
+///
+/// While Safe Mode is active the manager must not start the daemon again, so
+/// a restart after a crash loop stays quiet until the user presses "Try again".
 #[tauri::command]
-pub async fn ensure_daemon(client: State<'_, DaemonClient>) -> Result<(), String> {
+pub async fn ensure_daemon(
+    safe_mode: State<'_, crate::SafeMode>,
+    client: State<'_, DaemonClient>,
+) -> Result<(), String> {
+    if safe_mode.0.load(std::sync::atomic::Ordering::SeqCst) {
+        return Ok(());
+    }
     supervisor::ensure_running(&owned(&client))
         .await
         .map_err(|err| err.to_string())
@@ -962,16 +973,19 @@ fn list_path(path: &Path) -> Result<LibraryListing, String> {
                 }],
                 None => Vec::new(),
             },
+            truncated: false,
         });
     }
     if !meta.is_dir() {
         return Err(format!("{} is not a directory", path.display()));
     }
     let mut entries = Vec::new();
+    let mut truncated = false;
     let mut probe_index = 0usize;
     let read = fs::read_dir(path).map_err(|err| format!("{}: {err}", path.display()))?;
     for entry in read {
         if entries.len() >= LIBRARY_CAP {
+            truncated = true;
             break;
         }
         let Ok(entry) = entry else {
@@ -1022,6 +1036,7 @@ fn list_path(path: &Path) -> Result<LibraryListing, String> {
         path: path.display().to_string(),
         parent: parent_dir(path),
         entries,
+        truncated,
     })
 }
 
@@ -1493,6 +1508,28 @@ mod tests {
         std::fs::create_dir_all(home.join("Wallpaper")).expect("wallpaper");
         assert_eq!(pick_library_dir(&home), home.join("Wallpaper"));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn library_listing_reports_when_the_cap_truncates() {
+        let dir = scratch("library-cap");
+        for index in 0..=LIBRARY_CAP {
+            fs::write(dir.join(format!("w{index:04}.png")), b"x").expect("write");
+        }
+        let listing = list_path(&dir).expect("list");
+        assert_eq!(listing.entries.len(), LIBRARY_CAP);
+        assert!(listing.truncated);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn small_library_listing_is_not_truncated() {
+        let dir = scratch("library-small");
+        fs::write(dir.join("one.png"), b"x").expect("write");
+        let listing = list_path(&dir).expect("list");
+        assert_eq!(listing.entries.len(), 1);
+        assert!(!listing.truncated);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
