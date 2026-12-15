@@ -94,7 +94,7 @@ export function TopBar({
 
       <div className="flex shrink-0 items-center gap-2">
         {monitors.length <= 3 ? (
-          <div className="hidden min-[900px]:flex">
+          <div className="flex min-w-0 max-w-[55vw] items-center">
             <SegmentedControl
               ariaLabel={t(language, "top.targetDisplay")}
               value={targetKey(scope)}
@@ -103,13 +103,13 @@ export function TopBar({
             />
           </div>
         ) : monitors.length > 0 ? (
-          <label className="hidden items-center gap-1.5 text-xs text-muted-foreground min-[900px]:inline-flex">
-            <IconDisplay size={14} />
+          <label className="flex min-w-0 max-w-[55vw] items-center gap-1.5 text-xs text-muted-foreground">
+            <IconDisplay size={14} className="shrink-0" />
             <select
               aria-label={t(language, "top.targetDisplay")}
               value={targetKey(scope)}
               onChange={(event) => handleScopeKey(event.currentTarget.value)}
-              className="h-8 rounded-[var(--radius-md)] border border-border bg-input px-2.5 text-xs text-foreground"
+              className="h-8 min-w-0 max-w-full rounded-[var(--radius-md)] border border-border bg-input px-2.5 text-xs text-foreground"
             >
               <option value="all">{t(language, "top.allCount", { count: monitors.length })}</option>
               {monitors.map((monitor) => (
