@@ -23,7 +23,8 @@ import {
 } from "../settings";
 import type { ExtensionStatus, ScaleMode } from "../types";
 import { t, type Language, type TranslationKey } from "../i18n";
-import { IconCheckCircle, IconFolder, IconRefresh, IconStop } from "./ui/Icons";
+import { useUiStore } from "../store";
+import { IconCheckCircle, IconFolder, IconKeyboard, IconLink, IconRefresh, IconStop } from "./ui/Icons";
 import { Badge, Button, Field, SegmentedControl, Slider, Switch } from "./ui/Primitives";
 
 interface SettingsPanelProps {
@@ -1021,6 +1022,38 @@ export function SettingsPanel({
             checked={settings.checkForUpdates}
             onChange={(checkForUpdates) => patch({ checkForUpdates })}
           />
+
+          <SettingRow
+            label={t(language, "settings.shortcuts")}
+            description={t(language, "sc.a7")}
+          >
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => useUiStore.getState().setShortcutsOpen(true)}
+            >
+              <IconKeyboard size={14} />
+              <span>{t(language, "lib.open")}</span>
+            </Button>
+          </SettingRow>
+
+          <SettingRow
+            label={t(language, "settings.github")}
+            description="github.com/5456SoDa/Furis-Wallpaper"
+          >
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() =>
+                void openUrl("https://github.com/5456SoDa/Furis-Wallpaper").catch(
+                  () => undefined,
+                )
+              }
+            >
+              <IconLink size={14} />
+              <span>{t(language, "lib.open")}</span>
+            </Button>
+          </SettingRow>
 
           {autostart !== null ? (
             <SwitchRow
