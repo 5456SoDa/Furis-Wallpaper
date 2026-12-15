@@ -187,7 +187,7 @@ export function ImportLink({ language, onImported, onApplyImported }: ImportLink
                 <div className="flex shrink-0 flex-wrap gap-2">
                   <Button variant="outline" size="sm" onClick={() => void openFolder()}>
                     <IconFolder size={14} />
-                    <span>{t(language, "lib.openFolderRow")}</span>
+                    <span>{t(language, "import.openFolder")}</span>
                   </Button>
                   <Button
                     variant="primary"
