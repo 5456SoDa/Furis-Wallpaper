@@ -513,6 +513,8 @@ const en = {
   "playlist.addFromLibrary": "Add from Library",
   "playlist.seconds": "seconds",
   "playlist.dragHint": "Drag to reorder",
+  "playlist.rotation": "Rotation",
+  "playlist.addFavorites": "Add from favorites",
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -1030,6 +1032,8 @@ const th: Record<TranslationKey, string> = {
   "playlist.addFromLibrary": "เพิ่มจากคลัง",
   "playlist.seconds": "วินาที",
   "playlist.dragHint": "ลากเพื่อเรียงลำดับ",
+  "playlist.rotation": "การหมุนเวียน",
+  "playlist.addFavorites": "เพิ่มจากรายการโปรด",
 };
 
 export const translations: Record<Language, Record<TranslationKey, string>> = { en, th };
