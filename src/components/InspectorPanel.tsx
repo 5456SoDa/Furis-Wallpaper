@@ -1,24 +1,24 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { openPath } from "@tauri-apps/plugin-opener";
 import { allowMediaPath } from "../api";
 import { useEffect, useState } from "react";
 import type { ManagerSettings, SavedWallpaper } from "../settings";
 import { t, type TranslationKey } from "../i18n";
 import type { Inspection, MonitorInfo, MonitorTarget, ScaleMode } from "../types";
 import { isPlayableKind, kindLabel, targetLabel } from "../types";
+import { parentDir } from "../workshop";
 import {
   IconCheck,
-  IconChevronDown,
-  IconChevronUp,
-  IconCopy,
   IconClose,
+  IconCopy,
+  IconFolder,
   IconKind,
   IconPlay,
   IconPlus,
   IconSliders,
   IconStar,
-  IconVolume,
 } from "./ui/Icons";
-import { Badge, Button, SegmentedControl, Switch } from "./ui/Primitives";
+import { Button, IconButton, SegmentedControl, Slider, Switch } from "./ui/Primitives";
 
 interface InspectorPanelProps {
   inspection: Inspection | null;
@@ -43,6 +43,17 @@ const scaleOptions: { value: ScaleMode; labelKey: TranslationKey }[] = [
   { value: "center", labelKey: "scale.center" },
 ];
 
+function fileFormat(path: string): string {
+  const match = path.match(/\.([a-z0-9]{2,5})$/i);
+  return match ? match[1]!.toUpperCase() : "—";
+}
+
+function pathBaseName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1]! : trimmed;
+}
+
 export function InspectorPanel({
   inspection,
   scope,
@@ -59,7 +70,6 @@ export function InspectorPanel({
   onClose,
 }: InspectorPanelProps) {
   const [copied, setCopied] = useState(false);
-  const [tuningOpen, setTuningOpen] = useState(true);
   const [mediaFailed, setMediaFailed] = useState(false);
 
   useEffect(() => {
@@ -91,6 +101,12 @@ export function InspectorPanel({
     }
   }
 
+  const folderPath = parentDir(inspection.path);
+  const folderName = folderPath === "/" ? "/" : pathBaseName(folderPath) || "—";
+  const format = fileFormat(inspection.path);
+  const kindText = kindLabel(inspection.kind, settings.language);
+  const isThai = settings.language === "th";
+
   function copyPath() {
     if (!inspection) return;
     void navigator.clipboard
@@ -102,228 +118,263 @@ export function InspectorPanel({
       .catch(() => {});
   }
 
+  async function revealInFolder() {
+    if (!inspection) return;
+    const dir = parentDir(inspection.path);
+    if (!dir) return;
+    try {
+      await openPath(dir);
+    } catch {
+      // Best effort: the OS opener may be unavailable.
+    }
+  }
+
   return (
     <aside
       aria-label={t(settings.language, "insp.aria2")}
-      className="drawer-in glass-panel flex h-full flex-col overflow-hidden rounded-l-[12px] shadow-[var(--shadow-overlay)]"
+      className="drawer-in flex h-full w-full flex-col overflow-hidden border-l border-border bg-surface-1 shadow-[var(--shadow-overlay)]"
     >
-      <div className="flex items-center justify-between gap-2 px-4 py-3">
-        <p className="min-w-0 truncate text-sm font-semibold text-foreground">{kindLabel(inspection.kind, settings.language)}</p>
+      <header className="flex shrink-0 items-center justify-between gap-2 px-5 pt-4 pb-2">
+        <p className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          <IconKind kind={inspection.kind} size={16} />
+          <span className="truncate">{kindText}</span>
+        </p>
         {onClose ? (
-          <button type="button" aria-label={t(settings.language, "insp.close")} onClick={onClose} className="flex size-8 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-surface-2 hover:text-foreground">
+          <IconButton label={t(settings.language, "insp.close")} size="sm" onClick={onClose}>
             <IconClose size={16} />
-          </button>
+          </IconButton>
         ) : null}
-      </div>
-      <div className="relative aspect-video w-full overflow-hidden bg-surface-2/80">
-        {inspection.preview_data_url ? (
-          <img
-            src={inspection.preview_data_url}
-            alt={inspection.title}
-            className="h-full w-full object-cover"
-          />
-        ) : inspection.kind === "video" && assetUrl && !mediaFailed ? (
-          <video
-            key={assetUrl}
-            src={assetUrl}
-            muted
-            loop
-            autoPlay
-            playsInline
-            onError={() => setMediaFailed(true)}
-            className="h-full w-full object-cover"
-          />
-        ) : inspection.kind === "image" && assetUrl && !mediaFailed ? (
-          <img
-            src={assetUrl}
-            alt={inspection.title}
-            onError={() => setMediaFailed(true)}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-muted-foreground">
-            <IconKind kind={inspection.kind} size={28} />
-            <span className="text-xs font-medium">{t(settings.language, "insp.previewUnavailable", { kind: kindLabel(inspection.kind, settings.language) })}</span>
-          </div>
-        )}
+      </header>
 
-        {isActiveOnScope ? (
-          <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-[4px] bg-black/45 px-2 py-0.5 text-xs font-medium text-white">
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-            {t(settings.language, "insp.activeOn", { target: targetLabel(scope, settings.language, monitors) })}
-          </span>
-        ) : null}
-      </div>
-
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-        <div>
-          <div className="flex items-center justify-between gap-2">
-            <Badge tone={playable ? "accent" : "neutral"}>
-              {kindLabel(inspection.kind, settings.language)}
-            </Badge>
-            <div className="flex items-center gap-1">
-              {playable ? (
-                <>
-                  <button
-                    type="button"
-                    aria-label={isFavorite ? t(settings.language, "insp.removeFavorite") : t(settings.language, "insp.addFavorite")}
-                    aria-pressed={isFavorite}
-                    onClick={() => onToggleFavorite(savedItem)}
-                    className={`flex size-8 items-center justify-center rounded-[6px] transition-colors ${
-                      isFavorite
-                        ? "bg-warning-tint text-warning"
-                                                : "bg-surface-2 text-muted-foreground hover:text-foreground"
-                    }`}
-                    title={isFavorite ? t(settings.language, "insp.favorited") : t(settings.language, "insp.favorite")}
-                  >
-                    <IconStar size={14} filled={isFavorite} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={inPlaylist ? t(settings.language, "insp.inPlaylist") : t(settings.language, "insp.addToPlaylist")}
-                    disabled={inPlaylist}
-                    onClick={() => onAddToPlaylist(savedItem)}
-                    className="flex size-8 items-center justify-center rounded-[6px] bg-surface-2 text-muted-foreground hover:text-foreground disabled:opacity-50"
-                    title={inPlaylist ? t(settings.language, "insp.inPlaylist") : t(settings.language, "insp.addToPlaylist")}
-                  >
-                    {inPlaylist ? <IconCheck size={14} /> : <IconPlus size={14} />}
-                  </button>
-                </>
-              ) : null}
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pt-2 pb-5">
+        <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[var(--radius-md)] bg-surface-2">
+          {inspection.preview_data_url ? (
+            <img
+              src={inspection.preview_data_url}
+              alt={inspection.title}
+              className="h-full w-full object-cover"
+            />
+          ) : inspection.kind === "video" && assetUrl && !mediaFailed ? (
+            <video
+              key={assetUrl}
+              src={assetUrl}
+              muted
+              loop
+              autoPlay
+              playsInline
+              onError={() => setMediaFailed(true)}
+              className="h-full w-full object-cover"
+            />
+          ) : inspection.kind === "image" && assetUrl && !mediaFailed ? (
+            <img
+              src={assetUrl}
+              alt={inspection.title}
+              onError={() => setMediaFailed(true)}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-muted-foreground">
+              <IconKind kind={inspection.kind} size={28} />
+              <span className="px-4 text-center text-xs font-medium">
+                {t(settings.language, "insp.previewUnavailable", { kind: kindText })}
+              </span>
             </div>
-          </div>
+          )}
 
-          <h2 className="mt-2.5 break-words text-base font-semibold tracking-tight text-foreground">
+          {isActiveOnScope ? (
+            <span className="absolute top-2.5 left-2.5 inline-flex max-w-[calc(100%-1.25rem)] items-center gap-1.5 rounded-full bg-black/55 px-2 py-0.5 text-xs font-medium text-white">
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
+              <span className="truncate">
+                {t(settings.language, "insp.activeOn", { target: targetLabel(scope, settings.language, monitors) })}
+              </span>
+            </span>
+          ) : null}
+        </div>
+
+        <div className="min-w-0">
+          <h2
+            title={inspection.title}
+            className={`truncate font-display text-[length:var(--text-title)] font-semibold leading-[var(--lh-title)] text-foreground ${
+              isThai ? "" : "tracking-[var(--tracking-title)]"
+            }`}
+          >
             {inspection.title}
           </h2>
           {inspection.description ? (
-            <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
+            <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
               {inspection.description}
             </p>
           ) : null}
         </div>
 
-        <div className="flex items-center gap-1.5 rounded-[6px] bg-surface-2 px-2.5 py-1.5">
+        <section aria-label={t(settings.language, "insp.meta")} className="space-y-2.5">
+          <h3 className="text-[length:var(--text-label)] font-medium text-muted-foreground">
+            {t(settings.language, "insp.meta")}
+          </h3>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+            <dt className="text-[length:var(--text-label)] text-muted-foreground">
+              {t(settings.language, "lib.typeCol")}
+            </dt>
+            <dd className="min-w-0 truncate text-[12.5px] text-foreground" title={kindText}>
+              {kindText}
+            </dd>
+            <dt className="text-[length:var(--text-label)] text-muted-foreground">
+              {t(settings.language, "insp.format")}
+            </dt>
+            <dd className="min-w-0 truncate font-mono text-[12.5px] text-foreground" title={format}>
+              {format}
+            </dd>
+            <dt className="text-[length:var(--text-label)] text-muted-foreground">
+              {t(settings.language, "lib.folderKind")}
+            </dt>
+            <dd
+              className="min-w-0 truncate font-mono text-[12.5px] text-foreground"
+              title={folderPath || undefined}
+            >
+              {folderName}
+            </dd>
+          </dl>
+        </section>
+
+        <div className="flex min-w-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-border bg-surface-2 px-3 py-1.5">
           <p className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={inspection.path}>
             {inspection.path}
           </p>
           <button
             type="button"
             aria-label={t(settings.language, "insp.copyPath")}
-            onClick={copyPath}
-            className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-3 hover:text-foreground"
             title={copied ? t(settings.language, "insp.copied") : t(settings.language, "insp.copyHint")}
+            onClick={copyPath}
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-muted-foreground transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:bg-surface-3 hover:text-foreground"
           >
-            {copied ? <IconCheck size={13} className="text-success" /> : <IconCopy size={13} />}
+            {copied ? <IconCheck size={14} className="text-success" /> : <IconCopy size={14} />}
           </button>
         </div>
 
-
-        <div className="pt-1">
-          <button
-            type="button"
-            aria-expanded={tuningOpen}
-            onClick={() => setTuningOpen((open) => !open)}
-            className="flex w-full items-center justify-between py-1 text-xs font-semibold text-foreground"
-          >
-            <span className="flex items-center gap-1.5">
-              <IconSliders size={14} className="text-muted-foreground" />
-              {t(settings.language, "insp.tuning")}
-            </span>
-            {tuningOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
-          </button>
-
-          {tuningOpen ? (
-            <div className="mt-3 space-y-3">
-              <div>
-                <p className="mb-1.5 text-xs font-medium text-muted-foreground">{t(settings.language, "insp.scaleMode")}</p>
-                <SegmentedControl
-                  ariaLabel={t(settings.language, "insp.scaleAria")}
-                  options={scaleOptions.map((o) => ({ value: o.value, label: t(settings.language, o.labelKey) }))}
-                  value={settings.scale}
-                  onChange={(scale) => onUpdateSettings({ scale })}
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="font-medium text-muted-foreground">{t(settings.language, "insp.playbackSpeed")}</span>
-                  <span className="tabular-nums font-mono text-foreground">{settings.rate.toFixed(1)}x</span>
-                </div>
-                <input
-                  type="range"
-                  aria-label={t(settings.language, "insp.speedAria")}
-                  min={0.25}
-                  max={2}
-                  step={0.25}
-                  value={Math.min(2, Math.max(0.25, settings.rate))}
-                  onChange={(event) =>
-                    onUpdateSettings({ rate: Number(event.currentTarget.value) })
-                  }
-                  className="w-full accent-primary"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-1.5 font-medium text-muted-foreground">
-                    <IconVolume size={13} muted={settings.muted} />
-                    {t(settings.language, "insp.volume")}
-                  </span>
-                  <span className="tabular-nums font-mono text-foreground">
-                    {settings.muted ? t(settings.language, "insp.muted") : `${Math.round(settings.volume * 100)}%`}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label={t(settings.language, "insp.volumeAria")}
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  disabled={settings.muted}
-                  value={settings.volume}
-                  onChange={(event) =>
-                    onUpdateSettings({ volume: Number(event.currentTarget.value) })
-                  }
-                  className="w-full accent-primary disabled:opacity-40"
-                />
-              </div>
-
-              <Switch
-                label={t(settings.language, "insp.muteAudio")}
-                checked={settings.muted}
-                onChange={(muted) => onUpdateSettings({ muted })}
-              />
-              <Switch
-                label={t(settings.language, "insp.audioReactive")}
-                description={t(settings.language, "insp.audioReactiveHint")}
-                checked={settings.audioReactive}
-                onChange={(audioReactive) => onUpdateSettings({ audioReactive })}
-              />
-            </div>
-          ) : null}
-        </div>
-      </div>
-      <div className="shrink-0 border-t border-border p-3">
-        <Button
-          variant="primary"
-          size="md"
-          className="w-full"
-          disabled={!playable || applyPending}
-          onClick={onApply}
+        <section
+          aria-label={t(settings.language, "insp.tuning")}
+          className="space-y-4 border-t border-border pt-4"
         >
-          <IconPlay size={14} />
-          <span>
-            {!playable
-              ? t(settings.language, "insp.selectPlayable")
-              : applyPending
-                ? t(settings.language, "insp.applying")
-                : isActiveOnScope
-                  ? t(settings.language, "insp.applyTuning")
-                  : t(settings.language, "insp.applyTo", { target: targetLabel(scope, settings.language, monitors) })}
-          </span>
-        </Button>
+          <h3 className="flex items-center gap-1.5 text-[length:var(--text-label)] font-medium text-muted-foreground">
+            <IconSliders size={13} />
+            {t(settings.language, "insp.tuning")}
+          </h3>
+
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">
+              {t(settings.language, "insp.scaleMode")}
+            </p>
+            <SegmentedControl
+              ariaLabel={t(settings.language, "insp.scaleAria")}
+              options={scaleOptions.map((o) => ({ value: o.value, label: t(settings.language, o.labelKey) }))}
+              value={settings.scale}
+              onChange={(scale) => onUpdateSettings({ scale })}
+            />
+          </div>
+
+          <Slider
+            label={t(settings.language, "insp.volume")}
+            value={settings.volume}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(volume) => onUpdateSettings({ volume })}
+            format={(value) =>
+              settings.muted ? t(settings.language, "insp.muted") : `${Math.round(value * 100)}%`
+            }
+          />
+
+          <Switch
+            label={t(settings.language, "insp.muteAudio")}
+            checked={settings.muted}
+            onChange={(muted) => onUpdateSettings({ muted })}
+          />
+
+          <Slider
+            label={t(settings.language, "insp.playbackSpeed")}
+            value={Math.min(2, Math.max(0.25, settings.rate))}
+            min={0.25}
+            max={2}
+            step={0.25}
+            onChange={(rate) => onUpdateSettings({ rate })}
+            format={(value) => `${Number.isInteger(value) ? value.toFixed(1) : String(value)}x`}
+          />
+
+          <Switch
+            label={t(settings.language, "insp.audioReactive")}
+            description={t(settings.language, "insp.audioReactiveHint")}
+            checked={settings.audioReactive}
+            onChange={(audioReactive) => onUpdateSettings({ audioReactive })}
+          />
+        </section>
       </div>
+
+      <footer className="shrink-0 border-t border-border bg-surface-1 p-4">
+        <div className="grid gap-2">
+          <Button
+            variant="primary"
+            size="md"
+            className="w-full"
+            disabled={!playable || applyPending}
+            onClick={onApply}
+          >
+            <IconPlay size={14} />
+            <span>
+              {!playable
+                ? t(settings.language, "insp.selectPlayable")
+                : applyPending
+                  ? t(settings.language, "insp.applying")
+                  : isActiveOnScope
+                    ? t(settings.language, "insp.applyTuning")
+                    : t(settings.language, "insp.applyTo", { target: targetLabel(scope, settings.language, monitors) })}
+            </span>
+          </Button>
+
+          {playable ? (
+            <>
+              <Button
+                variant="secondary"
+                size="md"
+                className={`w-full ${isFavorite ? "text-warning" : ""}`}
+                aria-pressed={isFavorite}
+                aria-label={isFavorite ? t(settings.language, "insp.removeFavorite") : t(settings.language, "insp.addFavorite")}
+                title={isFavorite ? t(settings.language, "insp.favorited") : t(settings.language, "insp.favorite")}
+                onClick={() => onToggleFavorite(savedItem)}
+              >
+                <IconStar size={14} filled={isFavorite} />
+                <span className="truncate">
+                  {isFavorite ? t(settings.language, "insp.favorited") : t(settings.language, "insp.favorite")}
+                </span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                className="w-full"
+                aria-label={inPlaylist ? t(settings.language, "insp.inPlaylist") : t(settings.language, "insp.addToPlaylist")}
+                title={inPlaylist ? t(settings.language, "insp.inPlaylist") : t(settings.language, "insp.addToPlaylist")}
+                disabled={inPlaylist}
+                onClick={() => onAddToPlaylist(savedItem)}
+              >
+                {inPlaylist ? <IconCheck size={14} /> : <IconPlus size={14} />}
+                <span className="truncate">
+                  {inPlaylist ? t(settings.language, "insp.inPlaylist") : t(settings.language, "insp.addToPlaylist")}
+                </span>
+              </Button>
+            </>
+          ) : null}
+
+          <Button
+            variant="secondary"
+            size="md"
+            className="w-full"
+            title={t(settings.language, "insp.reveal")}
+            onClick={() => void revealInFolder()}
+          >
+            <IconFolder size={14} />
+            <span className="truncate">{t(settings.language, "insp.reveal")}</span>
+          </Button>
+        </div>
+      </footer>
     </aside>
   );
 }
