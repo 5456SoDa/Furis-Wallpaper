@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { contrastRatio } from "./settings";
+import { contrastRatio, defaultAccentHex } from "./settings";
 
 const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
 const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
@@ -30,8 +30,15 @@ describe.each([["light", lightMatch[1]!], ["dark", darkMatch[1]!]] as const)("%s
     expect(contrastRatio(token(tokens, "primary-foreground"), token(tokens, "primary"))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(token(tokens, "destructive"), token(tokens, "surface-1"))).toBeGreaterThanOrEqual(4.5);
   });
-  test("status chips read at 4.5:1 on surface-1 and surface-3", () => {
-    expect(contrastRatio(token(tokens, "success"), token(tokens, "surface-1"))).toBeGreaterThanOrEqual(4.5);
+  test("status tones read at 4.5:1 on every surface", () => {
+    for (const tone of ["success", "warning", "destructive"]) {
+      for (const surface of ["surface-1", "surface-2", "surface-3"]) {
+        expect(contrastRatio(token(tokens, tone), token(tokens, surface))).toBeGreaterThanOrEqual(4.5);
+      }
+    }
     expect(contrastRatio(token(tokens, "foreground"), token(tokens, "surface-3"))).toBeGreaterThanOrEqual(4.5);
+  });
+  test("default accent token matches the picker default", () => {
+    expect(token(tokens, "primary")).toBe(defaultAccentHex(_name === "dark"));
   });
 });

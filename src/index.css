@@ -75,11 +75,11 @@
   --border: rgba(22,24,29,0.10);
   --border-strong: rgba(22,24,29,0.22);
 
-  --success: #157F4B;
+  --success: #0F6E3E;
   --success-tint: rgb(21 127 75 / 0.12);
-  --warning: #946200;
+  --warning: #845600;
   --warning-tint: rgb(148 98 0 / 0.12);
-  --destructive: #C62828;
+  --destructive: #B71C1C;
   --destructive-foreground: #FFFFFF;
   --destructive-tint: rgb(198 40 40 / 0.10);
   --scrim: rgba(22,24,29,0.45);

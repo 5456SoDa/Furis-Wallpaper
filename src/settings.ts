@@ -74,6 +74,11 @@ export function isHexColour(value: string): boolean {
   return /^#[0-9a-f]{6}$/i.test(value);
 }
 
+/** Default accent fill of the built-in Furis preset, matching `--primary` per theme. */
+export function defaultAccentHex(dark: boolean): string {
+  return dark ? "#8C90FF" : "#5558E0";
+}
+
 export type WindowFinish = "solid" | "frosted" | "acrylic";
 
 export function finishFor(settings: Pick<ManagerSettings, "acrylic" | "glassOpacity">): WindowFinish {

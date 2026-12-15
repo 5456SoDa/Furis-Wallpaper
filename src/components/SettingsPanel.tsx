@@ -13,6 +13,7 @@ import {
 } from "../api";
 import {
   ACCENT_PRESETS,
+  defaultAccentHex,
   defaultSettings,
   finishFor,
   finishPatch,
@@ -231,6 +232,12 @@ export function SettingsPanel({
   latestVersion,
 }: SettingsPanelProps) {
   const language = settings.language;
+  const isDark =
+    settings.theme === "dark" ||
+    (settings.theme === "system" &&
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const furisAccent = defaultAccentHex(isDark);
   const [pathDraft, setPathDraft] = useState(settings.libraryPath);
   const [accentDraft, setAccentDraft] = useState(settings.accentColor);
   const [autostart, setAutostartState] = useState<boolean | null>(null);
@@ -495,7 +502,7 @@ export function SettingsPanel({
                       aria-hidden="true"
                       className="size-5 rounded-full"
                       style={{
-                        background: preset.value === "" ? "#8C90FF" : preset.value,
+                        background: preset.value === "" ? furisAccent : preset.value,
                       }}
                     />
                   </button>
@@ -509,7 +516,7 @@ export function SettingsPanel({
               <input
                 type="color"
                 aria-label={t(language, "settings.customAccent")}
-                value={isHexColour(settings.accentColor) ? settings.accentColor : "#8C90FF"}
+                value={isHexColour(settings.accentColor) ? settings.accentColor : furisAccent}
                 onChange={(event) => {
                   const next = event.currentTarget.value;
                   setAccentDraft(next);
@@ -524,7 +531,7 @@ export function SettingsPanel({
               aria-label={t(language, "settings.customAccent")}
               aria-invalid={accentInvalid || undefined}
               value={accentDraft}
-              placeholder="#8C90FF"
+              placeholder={furisAccent}
               spellCheck={false}
               maxLength={7}
               onChange={(event) => {
