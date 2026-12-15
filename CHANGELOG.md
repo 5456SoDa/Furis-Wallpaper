@@ -4,7 +4,7 @@ All notable changes to Furis are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Furis uses SemVer: `0.3.x` is a patch line.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-16
 
 ### Changed
 
