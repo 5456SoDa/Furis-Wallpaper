@@ -281,14 +281,7 @@ impl WallpaperSurface {
             };
         }
         self.color_mode = MODE_RGBA;
-        write_plane(
-            &self.queue,
-            &self.plane_y,
-            width,
-            height,
-            stride,
-            &bytes,
-        );
+        write_plane(&self.queue, &self.plane_y, width, height, stride, &bytes);
         Ok(())
     }
 
@@ -831,11 +824,21 @@ mod tests {
 
     #[test]
     fn rgba_upload_reallocates_when_size_changes() {
-        let placeholder = PictureSize::Rgba { width: 1, height: 1 };
+        let placeholder = PictureSize::Rgba {
+            width: 1,
+            height: 1,
+        };
         assert!(!rgba_picture_matches(&placeholder, 1920, 1080));
-        let same = PictureSize::Rgba { width: 1920, height: 1080 };
+        let same = PictureSize::Rgba {
+            width: 1920,
+            height: 1080,
+        };
         assert!(rgba_picture_matches(&same, 1920, 1080));
-        let yuv = PictureSize::Yuv { width: 1920, height: 1080, mode: 0.0 };
+        let yuv = PictureSize::Yuv {
+            width: 1920,
+            height: 1080,
+            mode: 0.0,
+        };
         assert!(!rgba_picture_matches(&yuv, 1920, 1080));
     }
 }

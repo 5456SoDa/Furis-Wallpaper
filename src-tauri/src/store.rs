@@ -197,7 +197,10 @@ fn migrate_scale_default(conn: &Connection) {
     if done > 0 {
         return;
     }
-    let _ = conn.execute("UPDATE settings SET scale = 'fill' WHERE scale = 'stretch'", []);
+    let _ = conn.execute(
+        "UPDATE settings SET scale = 'fill' WHERE scale = 'stretch'",
+        [],
+    );
     let _ = conn.execute(
         "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('scale_default_v2', '1')",
         [],
@@ -670,7 +673,11 @@ mod tests {
     fn legacy_settings_json_is_applied_once() {
         let path = scratch("legacy-json");
         let dir = path.parent().expect("dir");
-        std::fs::write(dir.join("settings.json"), r#"{"language":"th","volume":0.25}"#).expect("legacy");
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"language":"th","volume":0.25}"#,
+        )
+        .expect("legacy");
         let conn = open_store(&path).expect("open");
         let first = load_settings_blocking(&conn).expect("load");
         assert_eq!(first.language, "th");

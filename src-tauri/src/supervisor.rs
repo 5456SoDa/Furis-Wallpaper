@@ -399,10 +399,7 @@ mod tests {
     #[test]
     fn no_sibling_keeps_a_working_daemon() {
         assert!(daemon_is_current_with("", None));
-        assert!(daemon_is_current_with(
-            "C:/anywhere/furis-daemon.exe",
-            None
-        ));
+        assert!(daemon_is_current_with("C:/anywhere/furis-daemon.exe", None));
     }
 
     #[cfg(unix)]

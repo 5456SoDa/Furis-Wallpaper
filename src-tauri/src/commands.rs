@@ -1768,8 +1768,7 @@ pub async fn workshop_install(
     validate_workshop_args(&url, &sha256)?;
     let imported = crate::import_url::import_media_url(url).await?;
     let digest = {
-        let mut file =
-            fs::File::open(&imported.path).map_err(|err| format!("verify: {err}"))?;
+        let mut file = fs::File::open(&imported.path).map_err(|err| format!("verify: {err}"))?;
         let mut hasher = sha2::Sha256::new();
         std::io::copy(&mut file, &mut hasher).map_err(|err| format!("verify: {err}"))?;
         hex::encode(hasher.finalize())

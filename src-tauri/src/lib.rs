@@ -61,7 +61,9 @@ pub fn run() {
     };
 
     muted.store(
-        store::load_volume_state(&conn).map(|(_, muted)| muted).unwrap_or(false),
+        store::load_volume_state(&conn)
+            .map(|(_, muted)| muted)
+            .unwrap_or(false),
         Ordering::SeqCst,
     );
 
@@ -360,19 +362,16 @@ fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         let _ = window.set_focus();
         return;
     }
-    let built = tauri::WebviewWindowBuilder::new(
-        app,
-        "main",
-        tauri::WebviewUrl::App("index.html".into()),
-    )
-    .title("Furis")
-    .inner_size(1120.0, 640.0)
-    .min_inner_size(880.0, 600.0)
-    .center()
-    .decorations(false)
-    .transparent(true)
-    .shadow(true)
-    .build();
+    let built =
+        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+            .title("Furis")
+            .inner_size(1120.0, 640.0)
+            .min_inner_size(880.0, 600.0)
+            .center()
+            .decorations(false)
+            .transparent(true)
+            .shadow(true)
+            .build();
     if let Err(err) = built {
         tracing::warn!("open manager window: {err}");
     }
@@ -380,18 +379,14 @@ fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 
 /// File name of the wallpaper that was active before the crash loop.
 fn last_wallpaper_name() -> String {
-    let Ok(raw) = std::fs::read_to_string(iris_core::state_dir().join("active-wallpaper.json")) else {
+    let Ok(raw) = std::fs::read_to_string(iris_core::state_dir().join("active-wallpaper.json"))
+    else {
         return "unknown".to_owned();
     };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
         return "unknown".to_owned();
     };
-    let pick = |key: &str| {
-        value
-            .get(key)
-            .and_then(|v| v.as_str())
-            .map(str::to_owned)
-    };
+    let pick = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_owned);
     let source = pick("source")
         .or_else(|| pick("path"))
         .or_else(|| pick("id"))
@@ -414,7 +409,8 @@ fn last_wallpaper_name() -> String {
 /// Put the Windows desktop wallpaper back to the file saved before Furis
 /// changed it.
 fn restore_original_wallpaper() -> bool {
-    let Ok(raw) = std::fs::read_to_string(iris_core::state_dir().join("original-wallpaper.txt")) else {
+    let Ok(raw) = std::fs::read_to_string(iris_core::state_dir().join("original-wallpaper.txt"))
+    else {
         return false;
     };
     let path = raw.trim();

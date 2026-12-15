@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
-use sysinfo::{CpuRefreshKind, MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
+use sysinfo::{
+    CpuRefreshKind, MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessesToUpdate,
+    RefreshKind, System,
+};
 
 use crate::game_mode::{probe_covered, probe_fullscreen, PixelRect};
 use crate::power::{self, net_unit, PowerSource, PowerState};
@@ -220,7 +223,11 @@ fn sample_loop(
     );
     system.refresh_cpu_usage();
     system.refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
-    system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::new().with_cpu().with_memory());
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::new().with_cpu().with_memory(),
+    );
     let mut networks = Networks::new_with_refreshed_list();
     let mut last = Instant::now();
     // The first process sample has no earlier timestamp to compare against,
@@ -236,7 +243,11 @@ fn sample_loop(
         last = now;
         system.refresh_cpu_usage();
         system.refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
-        system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::new().with_cpu().with_memory());
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::new().with_cpu().with_memory(),
+        );
         networks.refresh();
         let mut snap = collect(&system, &networks, seconds, read_power());
         let (engine_cpu, engine_ram_used) = collect_engine(&system);

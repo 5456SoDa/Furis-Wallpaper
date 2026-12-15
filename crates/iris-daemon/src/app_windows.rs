@@ -642,7 +642,10 @@ impl App {
             .slots
             .values()
             .any(|slot| slot.state == RunState::Playing)
-            || self.webs.values().any(|slot| slot.state == RunState::Playing);
+            || self
+                .webs
+                .values()
+                .any(|slot| slot.state == RunState::Playing);
         let want = !playing;
         if self.eco_qos == Some(want) {
             return;
@@ -1792,7 +1795,10 @@ fn present(
             let index = gif.player.index_at(media);
             if index != gif.shown_index || slot.dirty {
                 let frame = gif.player.frame_at(media);
-                if let Err(err) = slot.surface.upload_rgba(frame.width, frame.height, &frame.rgba) {
+                if let Err(err) = slot
+                    .surface
+                    .upload_rgba(frame.width, frame.height, &frame.rgba)
+                {
                     slot.state = RunState::Failed;
                     slot.message = Some(err.to_string());
                 }
@@ -1918,10 +1924,7 @@ fn asset_accent_hex(asset: &Asset) -> Option<String> {
     }
 }
 
-fn load_asset(
-    config: &WallpaperConfig,
-    decode_size: Option<(u32, u32)>,
-) -> Result<Asset, Error> {
+fn load_asset(config: &WallpaperConfig, decode_size: Option<(u32, u32)>) -> Result<Asset, Error> {
     let options = playback_of(config, decode_size);
     match &config.source {
         WallpaperSource::Video { path } => {
