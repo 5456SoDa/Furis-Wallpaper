@@ -10,6 +10,7 @@ use iris_core::{
 };
 use iris_pkg::{ImageKind, MipContent, Package, Project, Scene, Texture};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tauri::State;
 
 use crate::client::DaemonClient;
@@ -19,6 +20,7 @@ const THUMB_EDGE: u32 = 256;
 const THUMB_LIMIT: u64 = 32 * 1024 * 1024;
 const DOC_LIMIT: u64 = 1024 * 1024;
 const LIBRARY_CAP: usize = 400;
+const MAX_PROBES_PER_LIST: usize = 24;
 
 /// Daemon status row for the displays grid.
 #[derive(Debug, Clone, Serialize)]
@@ -276,7 +278,49 @@ fn thumb_for(path: &Path, file_cap: u64) -> Option<String> {
     }
 }
 
-/// One frame from a video via ffmpeg, cached in %TEMP%/furis-thumbs.
+fn thumb_cache_dir() -> PathBuf {
+    let dir = crate::store::data_dir().join("thumbs");
+    let _ = fs::create_dir_all(&dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
+    dir
+}
+
+fn thumb_cache_file(path: &Path, mtime_secs: u64) -> PathBuf {
+    let hash = hex::encode(&Sha256::digest(path.to_string_lossy().as_bytes())[..8]);
+    thumb_cache_dir().join(format!("{hash}-{mtime_secs}.png"))
+}
+
+fn prune_thumb_cache(dir: &Path, now: std::time::SystemTime) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("png") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if let Ok(age) = now.duration_since(modified) {
+            if age > std::time::Duration::from_secs(30 * 24 * 60 * 60) {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// One frame from a video via ffmpeg, cached in the app data thumbs dir.
 /// Null when ffmpeg is missing or the file does not decode.
 fn video_thumb_data_url(path: &Path) -> Option<String> {
     let meta = fs::symlink_metadata(path).ok()?;
@@ -288,20 +332,9 @@ fn video_thumb_data_url(path: &Path) -> Option<String> {
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs())?;
-    let cache_dir = std::env::temp_dir().join("furis-thumbs");
-    fs::create_dir_all(&cache_dir).ok()?;
-    let stem = path.file_stem()?.to_str()?;
-    let safe: String = stem
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let out = cache_dir.join(format!("{safe}-{stamp}.png"));
+    let cache_dir = thumb_cache_dir();
+    prune_thumb_cache(&cache_dir, std::time::SystemTime::now());
+    let out = thumb_cache_file(path, stamp);
     if !out.is_file() {
         let ok = std::process::Command::new("ffmpeg")
             .args(["-y", "-v", "error", "-ss", "1", "-i"])
@@ -372,12 +405,19 @@ pub fn clean_name(raw: &str) -> String {
     out
 }
 
-/// Card meta line: `0:32 · 90 MB` for videos (ffprobe when present),
+/// Card meta line: `0:32 · 90 MB` for videos (duration cached by path and
+/// mtime; probes run only when allowed, up to 24 per listing),
 /// `Image · 2 MB` style for others. Ported from the Slint build.
-pub fn meta_line(path: &Path, kind: &str) -> String {
+pub fn meta_line(path: &Path, kind: &str, allow_probe: bool) -> String {
     if kind == "directory" {
         return String::new();
     }
+    let mtime_secs = fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let size_text = if size >= 1024 * 1024 {
         format!("{:.0} MB", size as f64 / 1048576.0)
@@ -389,7 +429,7 @@ pub fn meta_line(path: &Path, kind: &str) -> String {
     let label = kind_label(kind);
     if kind == "video" {
         let mut parts: Vec<String> = Vec::new();
-        if let Some(d) = probe_duration_secs(path) {
+        if let Some(d) = probe_duration_cached(path, mtime_secs, allow_probe) {
             parts.push(format!("{}:{:02}", d / 60, d % 60));
         }
         if !size_text.is_empty() {
@@ -415,6 +455,31 @@ fn kind_label(kind: &str) -> &'static str {
         "scene" => "Scene",
         _ => "Folder",
     }
+}
+
+fn duration_key(path: &Path, mtime_secs: u64) -> String {
+    format!("{}@{mtime_secs}", path.display())
+}
+
+fn probe_duration_cached(path: &Path, mtime_secs: u64, allow_probe: bool) -> Option<u64> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Option<u64>>>,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let key = duration_key(path, mtime_secs);
+    if let Ok(map) = cache.lock() {
+        if let Some(hit) = map.get(&key) {
+            return *hit;
+        }
+    }
+    if !allow_probe || !path.is_file() {
+        return None;
+    }
+    let value = probe_duration_secs(path);
+    if let Ok(mut map) = cache.lock() {
+        map.insert(key, value);
+    }
+    value
 }
 
 fn probe_duration_secs(path: &Path) -> Option<u64> {
@@ -890,7 +955,7 @@ fn list_path(path: &Path) -> Result<LibraryListing, String> {
                     path: path.display().to_string(),
                     name: clean_name(&file_name(path)),
                     kind: kind.to_owned(),
-                    meta: meta_line(path, kind),
+                    meta: meta_line(path, kind, true),
                 }],
                 None => Vec::new(),
             },
@@ -900,6 +965,7 @@ fn list_path(path: &Path) -> Result<LibraryListing, String> {
         return Err(format!("{} is not a directory", path.display()));
     }
     let mut entries = Vec::new();
+    let mut probe_index = 0usize;
     let read = fs::read_dir(path).map_err(|err| format!("{}: {err}", path.display()))?;
     for entry in read {
         if entries.len() >= LIBRARY_CAP {
@@ -940,8 +1006,9 @@ fn list_path(path: &Path) -> Result<LibraryListing, String> {
             path: child.display().to_string(),
             name: clean_name(&name),
             kind: kind.to_owned(),
-            meta: meta_line(&child, kind),
+            meta: meta_line(&child, kind, probe_index < MAX_PROBES_PER_LIST),
         });
+        probe_index += 1;
     }
     entries.sort_by(|left, right| {
         left.name
@@ -1425,6 +1492,56 @@ mod tests {
         std::fs::create_dir_all(home.join("Wallpaper")).expect("wallpaper");
         assert_eq!(pick_library_dir(&home), home.join("Wallpaper"));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn thumb_cache_names_do_not_collide_for_same_stem_and_mtime() {
+        let a = thumb_cache_file(Path::new("/wallpapers/a/clip.mp4"), 1_700_000_000);
+        let b = thumb_cache_file(Path::new("/wallpapers/b/clip.mp4"), 1_700_000_000);
+        assert_ne!(a, b);
+        assert!(a.starts_with(thumb_cache_dir()));
+        assert_eq!(
+            a,
+            thumb_cache_file(Path::new("/wallpapers/a/clip.mp4"), 1_700_000_000)
+        );
+    }
+
+    #[test]
+    fn duration_cache_key_changes_with_mtime() {
+        assert_ne!(
+            duration_key(Path::new("/v/a.mp4"), 1),
+            duration_key(Path::new("/v/a.mp4"), 2)
+        );
+        assert_eq!(
+            duration_key(Path::new("/v/a.mp4"), 1),
+            duration_key(Path::new("/v/a.mp4"), 1)
+        );
+    }
+
+    #[test]
+    fn missing_video_has_no_duration() {
+        let missing = std::env::temp_dir().join("iris-no-such-video.mp4");
+        assert_eq!(probe_duration_cached(&missing, 0, true), None);
+    }
+
+    #[test]
+    fn prune_removes_old_thumbnails_only() {
+        let dir = scratch("thumb-prune");
+        let old = dir.join("old.png");
+        let fresh = dir.join("fresh.png");
+        fs::write(&old, b"old").expect("old");
+        fs::write(&fresh, b"fresh").expect("fresh");
+        let old_time = SystemTime::now() - std::time::Duration::from_secs(31 * 24 * 60 * 60);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&old)
+            .expect("open")
+            .set_modified(old_time)
+            .expect("mtime");
+        prune_thumb_cache(&dir, SystemTime::now());
+        assert!(!old.exists());
+        assert!(fresh.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 
