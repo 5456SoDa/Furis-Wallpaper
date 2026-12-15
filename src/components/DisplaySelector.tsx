@@ -31,7 +31,6 @@ interface DisplaySelectorProps {
   onClearTarget: (target: MonitorTarget) => void;
   telemetry: TelemetryReport | null;
   cpuHistory: number[];
-  ramHistory: number[];
   daemonRunning: boolean;
   pending: boolean;
   thumbnails?: Record<string, string>;
@@ -98,7 +97,6 @@ export function DisplaySelector({
   onClearTarget,
   telemetry,
   cpuHistory,
-  ramHistory,
   daemonRunning,
   pending,
   thumbnails,
@@ -176,8 +174,6 @@ export function DisplaySelector({
             )}
           </div>
         ) : null}
-        {/* ramHistory retained for prop compatibility; not rendered as whole-machine RAM. */}
-        <span className="sr-only">{ramHistory.length}</span>
       </section>
 
       {/* Spatial display arrangement with thumbnails inside the frames. */}

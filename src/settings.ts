@@ -56,8 +56,6 @@ export interface ManagerSettings {
   glassOpacity: number;
   /** Apply Mica/Acrylic window glass (off = solid colour). */
   acrylic: boolean;
-  /** Reduce motion preference stored with the manager settings. */
-  reducedMotion: boolean;
 }
 
 /** Ready-made accent colours for the appearance section. */
@@ -177,7 +175,6 @@ export const defaultSettings: ManagerSettings = {
   glassPreset: 4,
   glassOpacity: 0.8,
   acrylic: true,
-  reducedMotion: false,
 };
 
 export function rememberWallpaper(
@@ -194,16 +191,6 @@ export function toggleSaved(list: SavedWallpaper[], item: SavedWallpaper): Saved
     return list.filter((entry) => entry.path !== item.path);
   }
   return [...list, item];
-}
-
-export function nextPlaylistIndex(length: number, current: number, shuffle: boolean): number {
-  if (length <= 1) return 0;
-  if (!shuffle) return (current + 1) % length;
-  let pick = current;
-  while (pick === current) {
-    pick = Math.floor(Math.random() * length);
-  }
-  return pick;
 }
 
 export function loadSettings(): ManagerSettings {
@@ -330,17 +317,7 @@ export function sanitizeSettings(parsed: unknown): ManagerSettings {
   }
   const acrylic = bool("acrylic");
   if (acrylic !== undefined) next.acrylic = acrylic;
-  const reducedMotion = bool("reducedMotion");
-  if (reducedMotion !== undefined) next.reducedMotion = reducedMotion;
   return next;
-}
-
-export function saveSettings(settings: ManagerSettings) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(settings));
-  } catch {
-    // Ignore quota failures in restricted preview contexts.
-  }
 }
 
 /** Glass presets from design/tokens.json (spek v2.0 section 3). */

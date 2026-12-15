@@ -79,13 +79,12 @@ function App() {
   const wallpapers = useDaemonStore((s) => s.wallpapers);
   const telemetry = useDaemonStore((s) => s.telemetry);
   const cpuHistory = useDaemonStore((s) => s.cpuHistory);
-  const ramHistory = useDaemonStore((s) => s.ramHistory);
   const daemonRunning = useDaemonStore((s) => s.running);
   const daemonLoading = useDaemonStore((s) => s.loading);
   const daemonReconnecting = useDaemonStore((s) => s.reconnecting);
   const daemonError = useDaemonStore((s) => s.error);
   const daemon = {
-    monitors, wallpapers, telemetry, cpuHistory, ramHistory,
+    monitors, wallpapers, telemetry, cpuHistory,
     running: daemonRunning, loading: daemonLoading, reconnecting: daemonReconnecting, error: daemonError,
     refresh: daemonRefresh, reconnect, stop: daemonStop,
   };
@@ -604,8 +603,11 @@ function App() {
       const media = paths.filter((path) => mediaPattern.test(path));
       if (media.length > 0) {
         try {
-          const { importMediaFiles } = await import("./api");
-          const added = await importMediaFiles(media, settings.libraryPath);
+          const { defaultLibraryPath, importMediaFiles } = await import("./api");
+          const library = settings.libraryPath.trim() || (await defaultLibraryPath());
+          if (!library) throw new Error("No library folder");
+          const added = await importMediaFiles(media, library);
+          if (!settings.libraryPath.trim()) updateSettings({ libraryPath: library });
           if (added.length > 0) {
             setPage("library");
             setLibraryRefresh((n) => n + 1);
@@ -625,7 +627,7 @@ function App() {
         toasts.push("error", t(settings.language, "app.droppedFailed"), errorText(err));
       }
     },
-    [settings.language, settings.libraryPath, toasts],
+    [settings.language, settings.libraryPath, toasts, updateSettings],
   );
 
   const [displayThumbs, setDisplayThumbs] = useState<Record<string, string>>({});
@@ -1038,7 +1040,6 @@ function App() {
               onClearTarget={(target) => void handleClearTarget(target)}
               telemetry={daemon.telemetry}
               cpuHistory={daemon.cpuHistory}
-              ramHistory={daemon.ramHistory}
               daemonRunning={daemon.running}
               pending={wallpaper.pending}
               thumbnails={displayThumbs}

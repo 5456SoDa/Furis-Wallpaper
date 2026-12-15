@@ -13,7 +13,7 @@ import {
   IconVolume,
 } from "./ui/Icons";
 import { Badge, Button } from "./ui/Primitives";
-import { t } from "../i18n";
+import { t, type TranslationKey } from "../i18n";
 
 interface NowPlayingBarProps {
   scope: MonitorTarget;
@@ -149,7 +149,7 @@ export function NowPlayingBar({
               <p className="hidden min-w-0 truncate text-xs text-muted-foreground md:block" title={status.message}>{status.message}</p>
             ) : (
               <p className="hidden truncate tabular-nums text-xs text-muted-foreground sm:block">
-                {t(settings.language, "now.scale")} {settings.scale} · {t(settings.language, "now.rate")} {settings.rate.toFixed(1)}x ·{" "}                {settings.muted ? t(settings.language, "now.muted") : t(settings.language, "now.volumePct", { pct: Math.round(settings.volume * 100) })}
+                {t(settings.language, "now.scale")} {t(settings.language, `scale.${settings.scale}` as TranslationKey)} · {t(settings.language, "now.rate")} {settings.rate.toFixed(1)}x ·{" "}                {settings.muted ? t(settings.language, "now.muted") : t(settings.language, "now.volumePct", { pct: Math.round(settings.volume * 100) })}
                 {playlistActive && countdownSeconds !== null
                   ? ` · ${t(settings.language, "now.nextIn")} ${formatClock(countdownSeconds)}`
                   : ""}

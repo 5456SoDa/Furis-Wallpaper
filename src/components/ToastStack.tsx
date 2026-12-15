@@ -1,4 +1,4 @@
-import type { ToastItem } from "../hooks/useToasts";
+import type { ToastItem } from "../store";
 import { IconAlert, IconCheckCircle, IconClose } from "./ui/Icons";
 import { t, type Language } from "../i18n";
 

@@ -103,7 +103,6 @@ export function useDaemonPolling() {
     let stopped = false;
     let timerId: number | undefined;
     let lastCpu = -1;
-    let lastRam = -1;
     const hidden = () => document.visibilityState === "hidden";
 
     const pollTelemetry = async () => {
@@ -113,15 +112,10 @@ export function useDaemonPolling() {
         if (stopped) return;
         // History tracks the Furis engine's own CPU, not the whole machine.
         const enginePct = sample.engine_cpu != null ? Math.max(0, Math.min(100, Math.round(sample.engine_cpu * 100))) : null;
-        const ramPct = sample.engine_ram_used != null ? Math.max(0, Math.min(100, Math.round(sample.engine_ram_used / 1024 / 1024))) : null;
         const patch: Partial<ReturnType<typeof useDaemonStore.getState>> = { telemetry: sample };
         if (enginePct !== null && enginePct !== lastCpu) {
           lastCpu = enginePct;
           patch.cpuHistory = [...useDaemonStore.getState().cpuHistory.slice(-(HISTORY_LIMIT - 1)), enginePct];
-        }
-        if (ramPct !== null && ramPct !== lastRam) {
-          lastRam = ramPct;
-          patch.ramHistory = [...useDaemonStore.getState().ramHistory.slice(-(HISTORY_LIMIT - 1)), ramPct];
         }
         set(patch);
       } catch {

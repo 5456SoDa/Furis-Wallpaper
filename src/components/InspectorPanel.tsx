@@ -66,6 +66,13 @@ export function InspectorPanel({
     setMediaFailed(false);
   }, [inspection?.path]);
 
+  useEffect(() => {
+    if (!inspection) return;
+    if (inspection.kind === "video" || (inspection.kind === "image" && !inspection.preview_data_url)) {
+      allowMediaPath(inspection.path).catch(() => {});
+    }
+  }, [inspection?.path, inspection?.kind, inspection?.preview_data_url]);
+
   if (!inspection) return null;
 
   const playable = isPlayableKind(inspection.kind);
@@ -77,7 +84,6 @@ export function InspectorPanel({
 
   let assetUrl: string | null = null;
   if (!mediaFailed && (inspection.kind === "video" || (inspection.kind === "image" && !inspection.preview_data_url))) {
-    allowMediaPath(inspection.path).catch(() => {});
     try {
       assetUrl = convertFileSrc(inspection.path);
     } catch {
@@ -104,7 +110,7 @@ export function InspectorPanel({
       <div className="flex items-center justify-between gap-2 px-4 py-3">
         <p className="min-w-0 truncate text-sm font-semibold text-foreground">{kindLabel(inspection.kind, settings.language)}</p>
         {onClose ? (
-          <button type="button" aria-label={t(settings.language, "onboard.skip")} onClick={onClose} className="flex size-8 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-surface-2 hover:text-foreground">
+          <button type="button" aria-label={t(settings.language, "insp.close")} onClick={onClose} className="flex size-8 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-surface-2 hover:text-foreground">
             <IconClose size={16} />
           </button>
         ) : null}

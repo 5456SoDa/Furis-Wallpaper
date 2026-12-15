@@ -64,7 +64,6 @@ interface DaemonState {
   wallpapers: WallpaperStatus[];
   telemetry: TelemetryReport | null;
   cpuHistory: number[];
-  ramHistory: number[];
   running: boolean;
   loading: boolean;
   reconnecting: boolean;
@@ -77,7 +76,6 @@ export const useDaemonStore = create<DaemonState>((set) => ({
   wallpapers: [],
   telemetry: null,
   cpuHistory: [],
-  ramHistory: [],
   running: false,
   loading: true,
   reconnecting: false,
