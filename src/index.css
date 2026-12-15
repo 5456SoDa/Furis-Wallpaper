@@ -3,7 +3,7 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Lumora Design System v3.0 Minimal — Aurora brand on neutral scales.
+ * Furis Design System v3.0 Minimal — Aurora brand on neutral scales.
  * Depth comes from lightness steps, not shadows, borders or blur.
  */
 :root {

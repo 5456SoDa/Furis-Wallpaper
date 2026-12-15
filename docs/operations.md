@@ -1,14 +1,15 @@
 # Operations
 
-This page is the runbook for a machine that runs Lumora. Version 0.1.3 has
-installer packages for Windows and Linux, and no daemon config file. The process uses built-in defaults.
+This page is the runbook for a machine that runs Furis. Version 0.3.1 has
+installer packages for Windows and Linux, and no daemon config file. The
+process uses built-in defaults.
 
 ## Processes
 
 | Binary | How it starts | What "healthy" looks like |
 | --- | --- | --- |
-| `iris-daemon` | `cargo run -p iris-daemon --bin iris-daemon`, or the manager supervisor | The IPC endpoint accepts `ping` and `list_monitors` |
-| `lumora` | `bun run tauri dev`, or the bundled app | The tray shows a screen count. The window lists monitors |
+| `furis-daemon` | `cargo run -p furis-daemon --bin furis-daemon`, or the manager supervisor | The IPC endpoint accepts `ping` and `list_monitors` |
+| `furis` | `bun run tauri dev`, or the bundled app | The tray shows a screen count. The window lists monitors |
 
 The manager starts the daemon when the endpoint is down. It retries for about
 3 seconds (`BUDGET` in `src-tauri/src/supervisor.rs`) and then surfaces the
@@ -20,13 +21,15 @@ Wallpaper sends `clear_wallpaper` for every output. The `shutdown` IPC method
 still clears wallpaper slots and, on Linux, removes the socket file. The tray
 does not send it.
 
-The `iris-daemon` binary sets `DaemonConfig::restore_wallpaper = true` and,
+The `furis-daemon` binary sets `DaemonConfig::restore_wallpaper = true` and,
 about 200 ms after the socket opens on Linux (or at startup on Windows),
-reapplies `$XDG_STATE_HOME/iris/active-wallpaper.json` when that file is
-present. Library tests call `run_with` with `restore_wallpaper = false`, so they
-do not restore a wallpaper. Clear removes the file when no assignment remains.
+reapplies `active-wallpaper.json` from the shared state directory when that
+file is present. The state directory is `$XDG_STATE_HOME/iris` (default
+`~/.local/state/iris`) on Linux and `%LOCALAPPDATA%\iris\state` on Windows.
+Library tests call `run_with` with `restore_wallpaper = false`, so they do not
+restore a wallpaper. Clear removes the file when no assignment remains.
 
-`packaging/iris-daemon.service` is an optional user unit for
+`packaging/furis-daemon.service` is an optional user unit for
 `graphical-session.target`. The build does not install it.
 
 ## Endpoints
@@ -36,7 +39,7 @@ The daemon listens on `DaemonConfig::default()`.
 | Platform | Endpoint |
 | --- | --- |
 | Linux, `$XDG_RUNTIME_DIR` set | `$XDG_RUNTIME_DIR/iris/iris.sock` |
-| Linux, otherwise | `/tmp/iris-$UID.sock` |
+| Linux, otherwise | `/tmp/iris-$UID/iris.sock` (private `0700` directory owned by the user) |
 | Windows | `\\.\pipe\iris-ipc-{user}` |
 
 `{user}` keeps ASCII letters, digits, `_`, and `-`, at most 64 characters.
@@ -44,9 +47,10 @@ Anything else is stripped. An empty result becomes `user`.
 
 Linux rejects a named-pipe config before it listens. Windows rejects a Unix
 socket config. A second daemon on the same path fails at bind time: Linux probes
-the existing socket before replacing a dead socket file and restricts directory
-permissions to `0700` and socket permissions to `0600`; Windows requires
-`first_pipe_instance(true)` when binding. Stop the existing process or remove a
+the existing socket before replacing a dead socket file. It restricts only the
+`iris` and `iris-<uid>` parent directories to `0700` (owned by the user, refusing
+symlinks and foreign owners) and sets socket permissions to `0600`; Windows
+requires `first_pipe_instance(true)` when binding. Stop the existing process or remove a
 stale socket only after you have confirmed the daemon is gone:
 
 ```bash
@@ -95,6 +99,16 @@ Pause and resume accept a target or every output. A user pause is remembered.
 If fullscreen policy still matches, the next policy tick may pause the slot
 again after a user resume. Failed slots are not auto-paused.
 
+## Playlist and audio
+
+`set_playlist`, `get_playlist`, and `advance_playlist` drive a daemon-owned
+rotation timer (`crates/iris-daemon/src/playlist.rs`) shared by Linux and
+Windows, so rotation continues while the manager window is closed. `set_audio`
+changes mute or volume on running wallpapers without a new apply on both
+platforms. Windows video files stay silent by design because the Media
+Foundation Source Reader never opens an audio stream; Windows playlist
+rotation and mute state still apply to scenes and web wallpapers.
+
 ## Power and fullscreen
 
 Both the daemon and the wallpaper default to pausing on fullscreen and on a
@@ -116,11 +130,20 @@ published snapshot.
 1. Quit from the tray, or send IPC `shutdown`.
 2. Confirm the socket or pipe is gone.
 3. If the daemon was killed with a signal, delete a leftover
-   `$XDG_RUNTIME_DIR/iris/iris.sock` or `/tmp/iris-$UID.sock` before starting
-   again. A live process still holding the socket must be stopped first.
-4. Start the manager or `iris-daemon` again. The last active assignment saved in
-   `$XDG_STATE_HOME/iris/active-wallpaper.json` is automatically restored on
+   `$XDG_RUNTIME_DIR/iris/iris.sock` or `/tmp/iris-$UID/iris.sock` before
+   starting again. A live process still holding the socket must be stopped
+   first.
+4. Start the manager or `furis-daemon` again. The last active assignment saved in
+   `active-wallpaper.json` in the state directory is automatically restored on
    startup unless Stop Wallpaper cleared it.
+
+## Safe Mode
+
+The manager watchdog counts daemon crashes. After 3 crashes within 60 seconds
+it restores the desktop wallpaper and writes `safe-mode` to the state
+directory. The marker persists across manager restarts: on the next launch the
+manager stays in Safe Mode and skips daemon auto-start until the user clears it
+from the Safe Mode banner.
 
 ## Capacity
 
@@ -130,6 +153,7 @@ published snapshot.
 | Protocol | Version `1`, JSON-RPC `2.0` |
 | Image file inside a wallpaper load | 256 MiB |
 | Image edge | 16 384 px |
+| Animated GIF | 600 frames, 512 MiB total |
 | Web asset served by `iris://` | 256 MiB |
 | `project.json` read while classifying a web wallpaper | 8 MiB |
 | Scene images compiled into one package | 64 |
@@ -137,4 +161,5 @@ published snapshot.
 | Directory entries walked while searching for a still | 4 096 |
 
 A wallpaper inside these caps can still be slow to decode. That stalls the
-apply call, not a process watchdog, because Lumora has no watchdog.
+apply call; the manager crash watchdog only reacts to daemon exits, not slow
+decodes.

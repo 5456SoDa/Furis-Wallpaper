@@ -903,7 +903,7 @@ export function SettingsPanel({
             <button
               type="button"
               className="font-medium text-primary-ink hover:underline"
-              onClick={() => void openUrl("https://github.com/5456SoDa/iris-rust-power-window-11/releases").catch(() => undefined)}
+              onClick={() => void openUrl("https://github.com/5456SoDa/Furis-Wallpaper/releases").catch(() => undefined)}
             >
               {t(settings.language, "settings.updateAvailable", { version: latestVersion })}
             </button>

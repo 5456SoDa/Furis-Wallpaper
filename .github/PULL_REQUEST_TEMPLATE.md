@@ -20,9 +20,10 @@
 
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo test --offline --lib`
+- [ ] `cargo test --offline -p furis --lib`
 - [ ] `cargo check --workspace --offline`
 - [ ] `cargo check --workspace --target x86_64-pc-windows-gnu --offline` when platform code changed
-- [ ] `bun run build` when `src/` or the Tauri command surface changed
+- [ ] `bun run build` and `bun test` when `src/` or the Tauri command surface changed
 
 Paste the command result for any check that failed and then passed. Say which
 checks you could not run.
@@ -35,4 +36,4 @@ checks you could not run.
 
 ## License
 
-This contribution is made under the [Apache License 2.0](https://github.com/5456SoDa/iris-rust-power-window-11/blob/main/LICENSE).
+This contribution is made under the [Apache License 2.0](https://github.com/5456SoDa/Furis-Wallpaper/blob/main/LICENSE).

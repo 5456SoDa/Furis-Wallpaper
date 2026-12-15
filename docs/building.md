@@ -1,15 +1,15 @@
 # Building
 
-Iris builds as a Cargo workspace plus a Bun frontend. The engine and the
+Furis builds as a Cargo workspace plus a Bun frontend. The engine and the
 manager are separate commands.
 
 ## Toolchain
 
 | Tool | Version used by this tree |
 | --- | --- |
-| Rust | Workspace `rust-version` is 1.80. `wry` 0.57 requires 1.85. Use stable 1.85 or newer. |
+| Rust | Workspace `rust-version` is 1.85. `wry` 0.57 also requires 1.85. Use stable 1.85 or newer. |
 | Cargo | Ships with that toolchain. |
-| Bun | Runs the manager frontend. `package.json` pins the script names. |
+| Bun | Required (1.x) for the manager frontend, `bun run build`, and `bun test`. `package.json` pins the script names. |
 | C compiler / libclang | Required when `iris-video` rebuilds its FFmpeg bindings on Linux. |
 
 Check the compiler:
@@ -69,13 +69,13 @@ onto the WorkerW behind the desktop icons. FFmpeg decode stays Linux-only.
 
 ## Release binaries
 
-`.github/workflows/binaries.yml` builds the manager and `iris-daemon` for the
+`.github/workflows/binaries.yml` builds the manager (`furis`) and `furis-daemon` for the
 two platforms that have a wallpaper backend:
 
 | Runner | Binaries |
 | --- | --- |
-| `ubuntu-24.04` | `iris`, `iris-daemon`, and a `.deb` |
-| `windows-latest` | `iris.exe`, `iris-daemon.exe`, and an NSIS installer |
+| `ubuntu-24.04` | `furis`, `furis-daemon`, and a `.deb` |
+| `windows-latest` | `furis.exe`, `furis-daemon.exe`, and an NSIS installer |
 
 The workflow runs when a `v*` tag is pushed, and when someone starts it by
 hand. A tag also publishes those files on the GitHub release. macOS is not
@@ -96,8 +96,14 @@ bun run build
 ```
 
 `bun run build` is `tsc && vite build`. The Tauri `beforeBuildCommand` runs the
-same script. Dev mode is `bun run tauri dev`, which starts Vite on port 1420
-and then the manager.
+same script plus `bun run sidecar`, which builds `furis-daemon` and stages it
+where `bundle.externalBin` expects it. Dev mode is `bun run tauri dev`, which
+starts Vite on port 1420 and then the manager; build the sidecar once with
+`bun run sidecar` if the daemon is not already on `PATH`.
+
+Frontend unit tests:/n/n```bash
+bun test
+```
 
 ## Engine
 
@@ -105,18 +111,20 @@ Debug build and the library tests:
 
 ```bash
 cargo test --offline --lib
+cargo test --offline -p furis --lib
 ```
 
-The first build on a machine needs the network. Drop `--offline` once, then
-use it.
+`cargo test --offline --lib` covers the engine crates. `cargo test --offline -p furis --lib`
+covers the Tauri manager commands and client. The first build on a machine
+needs the network. Drop `--offline` once, then use it.
 
 Release daemon binary:
 
 ```bash
-cargo build --release -p iris-daemon --bin iris-daemon
+cargo build --release -p furis-daemon --bin furis-daemon
 ```
 
-The binary is `target/release/iris-daemon`.
+The binary is `target/release/furis-daemon`.
 
 Release manager:
 
@@ -131,8 +139,11 @@ Run them one at a time.
 ```bash
 cargo fmt --all -- --check
 cargo test --offline --lib
+cargo test --offline -p furis --lib
 cargo check --workspace --offline
 cargo check --workspace --target x86_64-pc-windows-gnu --offline
+bun run build
+bun test
 ```
 
 Do not pass `--edition` to `cargo fmt`. The workspace already sets it, and a

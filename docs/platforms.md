@@ -5,14 +5,14 @@ daemon returns an unsupported error there.
 
 ## Linux desktop support, in one page
 
-Lumora draws on the Wayland layer-shell. Nothing else is the same path.
+Furis draws on the Wayland layer-shell. Nothing else is the same path.
 
 | Desktop | Animated wallpaper | What you must do |
 | --- | --- | --- |
 | KDE Plasma (Wayland) | Yes, direct (`zwlr_layer_shell_v1`) | Nothing extra. |
 | Hyprland | Yes, direct | Nothing extra. |
 | Sway and other wlroots compositors | Yes, direct | Nothing extra. |
-| GNOME on Wayland | Stills direct; video, GIF and web need the bundled Shell extension | Install `iris-wallpaper@iris` from **Settings -> GNOME Shell Wayland integration**, then log out and back in once. |
+| GNOME on Wayland | Stills direct; video, GIF and web need the bundled Shell extension | Install **Furis Wallpaper** (UUID `iris-wallpaper@iris`) from **Settings -> GNOME Shell Wayland integration**, then log out and back in once. |
 | GNOME on X11 | No | Impossible for any live wallpaper tool: X11 has no background layer protocol. Use a still image. |
 | Any X11 session (XFCE, MATE, Cinnamon, ...) | No | Same reason. Log in to a Wayland session, or use a still image. |
 
@@ -24,10 +24,10 @@ Scenes and `.pkg` files need a GPU layer. On GNOME Wayland they are not
 available; images, video, GIF and web wallpapers are. On X11 nothing
 animated is available.
 
-Wallpaper Engine `.pkg` files are a third party format. Lumora only opens
+Wallpaper Engine `.pkg` files are a third party format. Furis only opens
 `.pkg` files you already have on your own disk. It never ships, downloads,
 or redistributes them, and no sample `.pkg` is included in this
-repository. Opening a file you own is your decision; Lumora's own scene
+repository. Opening a file you own is your decision; Furis's own scene
 format is the directory scene (see the `iris-scene` crate).
 
 ## Support matrix
@@ -37,6 +37,7 @@ format is the directory scene (see the `iris-scene` crate).
 | Still image and `.pkg` preview | Yes | Yes |
 | Scene graph and particles | Yes | Yes |
 | Video and GIF | FFmpeg on a GPU layer when layer-shell exists; otherwise the Shell extension | Media Foundation (NV12) and `image` GIF into wgpu surfaces |
+| Video audio | FFmpeg audio decoded through `cpal` | None by design: Media Foundation never opens an audio stream, so Windows video stays silent |
 | Audio spectrum | cpal capture | WASAPI loopback into the same engine |
 | Web wallpaper | WebKitGTK via `wry` | WebView2 via `wry` |
 | Desktop placement | `zwlr_layer_shell_v1` background layer | WorkerW behind the icons |
@@ -54,8 +55,9 @@ there because there is no layer to draw on.
 
 Video and GIF are not opened as a borderless window. The daemon stages the
 file in a per-monitor directory and creates a GTK surface titled
-`IrisWallpaper:x,y,w,h` only after the Shell extension
-`gnome-extension/iris-wallpaper@iris` has written `clone-background-3` to
+`IrisWallpaper:x,y,w,h` only after the Shell extension **Furis Wallpaper**
+(UUID `iris-wallpaper@iris`, directory `gnome-extension/iris-wallpaper@iris`)
+has written `clone-background-3` to
 `$XDG_STATE_HOME/iris/shell-extension`. The extension clones that surface onto
 the Shell background actor, behind other windows. Shell imports an extension
 once per login, so a newly installed copy stays idle until the next login. Until
@@ -75,6 +77,13 @@ behind the desktop icons (supporting both top-level `WorkerW` and Windows 11
 24H2+ child-of-`Progman` layouts, with Per-Monitor V2 DPI awareness and
 `TaskbarCreated` re-attachment on Explorer restart). A shell that never creates
 the WorkerW logs an injection warning and leaves the window borderless.
+Hardware video decode is enabled by default through Media Foundation
+hardware transforms. Set `IRIS_NO_HW_DECODE` (any value) or leave a
+`hw-decode-attempt` marker in the state directory to force software decode;
+AMD-only machines fall back to software because the AMD driver faults during
+hardware readback. Windows video has no audio by design: the Source Reader
+never opens an audio stream, so mute and volume settings apply to scenes and
+web wallpapers, not video.
 
 ## Linux present loop
 

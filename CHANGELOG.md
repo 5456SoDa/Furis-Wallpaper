@@ -1,10 +1,93 @@
 # Changelog
 
-All notable changes to Lumora are recorded here.
+All notable changes to Furis are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Lumora uses a two-part version: `0.1.x` is a patch line.
+Furis uses SemVer: `0.3.x` is a patch line.
 
 ## [Unreleased]
+
+## [0.3.1] - 2026-12-15
+
+Security, correctness, and branding release. Package names are now `furis`
+(manager, binary `furis`) and `furis-daemon` (daemon, binary `furis-daemon`).
+
+### Fixed (P0/P1)
+
+- Switching between two stills of different resolutions reallocates the RGBA
+  texture instead of reusing the old size.
+- Image and GIF decoding is capped: still images at 16,384 px per edge and
+  256 MiB allocation; GIFs at 600 frames and 512 MiB total; preview and
+  thumbnail decoders use the same limits.
+- The legacy `settings.json` migration runs only once.
+- Manager and daemon share `iris_core::state_dir()`: Windows
+  `%LOCALAPPDATA%\iris\state`, Linux `$XDG_STATE_HOME/iris` or
+  `~/.local/state/iris`.
+- Linux fallback socket moved to `/tmp/iris-<uid>/iris.sock` inside a `0700`
+  directory owned by the user. Only `iris` and `iris-<uid>` parent directories
+  are tightened to `0700`; foreign owners and symlinks are refused.
+- Playlist rotation and `set_audio` now work on Linux as well as Windows, using
+  the shared daemon timer in `playlist.rs`. `set_audio` updates the desktop
+  background slot config too. Windows video remains silent by design.
+- Windows hardware decode is enabled by default with `IRIS_NO_HW_DECODE`, a
+  crash attempt marker, and an AMD-only fallback to software decode; decodes
+  are no longer upscaled.
+- Default library order is `Wallpaper`, `Pictures/Furis`, `Pictures/Lumora`,
+  `Pictures/Iris`, `Pictures`; URL imports land in `Pictures/Furis/Imports`.
+- Thumbnail cache lives in `<data dir>/thumbs` with SHA-256 path keys, 30-day
+  pruning, and `0700` permissions. Video durations are cached by path and mtime
+  with a 24-probe cap per library listing.
+- Workshop and inspector drawer trap focus, close on Escape, keep install
+  errors in the catalog, and validate Workshop arguments as HTTPS-only with a
+  64-character hex SHA-256.
+- FPS input shows the real validation error; the presets are uncapped, 30, and
+  60 fps with an explanatory hint.
+- URL imports accept HTTPS only, pin IPv6 hosts, copy media files via
+  `create_unique` without following symlinks, and remove partial files on
+  failure.
+- Safe Mode is persisted through a `safe-mode` marker in the state directory
+  across manager restarts.
+- Removed dead frontend hooks/settings and fixed inspector accessibility and
+  first-run drag-and-drop handling.
+
+### Changed
+
+- Renamed packages and binaries to `furis` and `furis-daemon`; CI artifacts,
+  sidecar staging, and installer hooks use the new names, and CI runs
+  `bun test`.
+- Release link, repository URLs, README, CHANGELOG, documentation, GitHub
+  templates, and the GNOME extension metadata now point to Furis
+  (`https://github.com/5456SoDa/Furis-Wallpaper`). The extension UUID stays
+  `iris-wallpaper@iris` and the Tauri identifier stays `com.ayoubzulfiqar.iris`.
+- Added `docs/images/banner.svg` and a 1280×640 `docs/images/social-preview.png`.
+- Version bumped to `0.3.1`.
+
+## [0.3.0] - 2026-12-15
+
+Feature release focused on engine efficiency, manager resilience, and the first
+Workshop catalog.
+
+### Added
+
+- Workshop Phase 1: catalog view and SHA-256-verified wallpaper install.
+- Manager crash watchdog with Safe Mode after 3 daemon crashes in 60 seconds,
+  restoring the desktop wallpaper.
+- Tray Mute via the `set_audio` IPC method, and drag-and-drop media files into
+  the library.
+- Video deep sleep after 60 seconds paused (Windows), EcoQoS power hint while
+  idle, and `react_to_mouse` / `render_scale` / `battery_static` config fields.
+
+### Changed
+
+- Engine CPU accounting now reports the share of all cores with a warm-up
+  window; reduced idle RAM and CPU use (ring 2, decode size, software decode
+  default with opt-in hardware and crash marker).
+- Manager close destroys the WebView and keeps the daemon running in the tray.
+- UI polish: sidebar popovers inside the rail, mute icon and slider, scale
+  migration to fill, display scrims, Next requires a 2+ item queue, Settings
+  ScrollSpy and auto-save path, library card scrim, playlist padding, and
+  "Switch to All" only with 2+ screens.
+- Daemon binary renamed to `furis-daemon.exe` with embedded Furis icon and
+  version info; version 0.3.0.
 
 ## [0.2.0] - 2026-12-13
 

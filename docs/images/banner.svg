@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400" role="img" aria-labelledby="title desc">
+  <title id="title">Furis</title>
+  <desc id="desc">Furis live wallpaper engine for Windows 11 and Linux</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0C0E13"/>
+      <stop offset="0.55" stop-color="#120F1F"/>
+      <stop offset="1" stop-color="#1B1230"/>
+    </linearGradient>
+
+    <radialGradient id="vignette" cx="0.5" cy="0.45" r="0.75">
+      <stop offset="0" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#05060A" stop-opacity="0.55"/>
+    </radialGradient>
+
+    <filter id="aurora" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="72"/>
+    </filter>
+
+    <filter id="titleGlow" x="-20%" y="-40%" width="140%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#0A0614" flood-opacity="0.55"/>
+      <feDropShadow dx="0" dy="0" stdDeviation="28" flood-color="#8B5CF6" flood-opacity="0.35"/>
+    </filter>
+
+    <filter id="softGlow" x="-20%" y="-60%" width="140%" height="220%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#FFFFFF" stroke-opacity="0.055" stroke-width="1"/>
+    </pattern>
+
+    <radialGradient id="gridFade" cx="0.5" cy="0.5" r="0.65">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <mask id="gridMask">
+      <rect width="1280" height="400" fill="url(#gridFade)"/>
+    </mask>
+
+    <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#F472B6" stop-opacity="0"/>
+      <stop offset="0.3" stop-color="#F472B6" stop-opacity="0.55"/>
+      <stop offset="0.65" stop-color="#A78BFA" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="pillStroke" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F9A8D4" stop-opacity="0.65"/>
+      <stop offset="0.5" stop-color="#C4B5FD" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#7DD3FC" stop-opacity="0.6"/>
+    </linearGradient>
+
+    <linearGradient id="pillFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.09"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.035"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="400" fill="url(#bg)"/>
+
+  <!-- Aurora glows -->
+  <g filter="url(#aurora)" style="mix-blend-mode:screen">
+    <ellipse cx="190" cy="330" rx="260" ry="190" fill="#EC4899" opacity="0.42"/>
+    <ellipse cx="640" cy="20" rx="360" ry="170" fill="#8B5CF6" opacity="0.46"/>
+    <ellipse cx="1100" cy="300" rx="280" ry="200" fill="#38BDF8" opacity="0.38"/>
+    <ellipse cx="870" cy="390" rx="230" ry="150" fill="#A855F7" opacity="0.32"/>
+  </g>
+
+  <!-- Subtle grid and vignette -->
+  <rect width="1280" height="400" fill="url(#grid)" mask="url(#gridMask)"/>
+  <rect width="1280" height="400" fill="url(#vignette)"/>
+
+  <!-- Flowing aurora ribbon -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M-60 292 C 240 120, 470 356, 760 214 S 1180 96, 1350 168"
+          stroke="url(#ribbon)" stroke-width="2.2" opacity="0.55" filter="url(#softGlow)"/>
+    <path d="M-60 292 C 240 120, 470 356, 760 214 S 1180 96, 1350 168"
+          stroke="url(#ribbon)" stroke-width="1.1" opacity="0.7"/>
+    <path d="M-40 128 C 280 300, 560 70, 860 226 S 1200 320, 1340 268"
+          stroke="url(#ribbon)" stroke-width="1" opacity="0.28"/>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="640" y="202" text-anchor="middle"
+        font-family="Segoe UI, Inter, sans-serif" font-size="156" font-weight="800"
+        letter-spacing="-4" fill="#FFFFFF" filter="url(#titleGlow)">Furis</text>
+
+  <text x="640" y="258" text-anchor="middle"
+        font-family="Segoe UI, Inter, sans-serif" font-size="27" font-weight="400"
+        letter-spacing="0.3" fill="#CBD5E1">Live wallpaper engine for Windows 11 &amp; Linux</text>
+
+  <!-- Tech pill -->
+  <g>
+    <rect x="462" y="302" width="356" height="46" rx="23"
+          fill="url(#pillFill)" stroke="url(#pillStroke)" stroke-width="1.2"/>
+    <circle cx="488" cy="325" r="3.2" fill="#F472B6"/>
+    <circle cx="499" cy="325" r="3.2" fill="#A78BFA"/>
+    <circle cx="510" cy="325" r="3.2" fill="#38BDF8"/>
+    <text x="656" y="331" text-anchor="middle"
+          font-family="Segoe UI, Inter, sans-serif" font-size="16.5" font-weight="500"
+          letter-spacing="1.4" fill="#E2E8F0">Rust · wgpu · Tauri v2</text>
+  </g>
+</svg>

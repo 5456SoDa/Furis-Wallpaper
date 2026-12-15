@@ -6,8 +6,11 @@ package, from `project.json`.
 ## Still image
 
 `source.kind` is `image`. The file must be a regular file of at most 256 MiB.
-Decodable types are PNG, JPEG, GIF, BMP, WebP, TIFF, and ICO. An animated GIF is
-played through the web page path, not as a still. The image is uploaded as RGBA.
+Decodable types are PNG, JPEG, GIF, BMP, WebP, TIFF, and ICO. A `.gif` file is
+routed to the animated GIF path (FFmpeg on Linux, the `image` GIF decoder on
+Windows) instead of being decoded as a still. Still decoding is capped at
+256 MiB allocation and 16,384 px per edge; the texture is reallocated when the
+image dimensions change.
 
 `scale` controls fit: `fill` covers the output, `fit` letterboxes, `stretch`
 ignores aspect, `center` draws at native size.
@@ -55,8 +58,13 @@ them. Playback rate, looping, and mute come from `playback`. Pause freezes the
 media clock and the decoder.
 
 Windows does not use this decoder. Video decodes with Media Foundation into
-NV12 planes for wgpu. GIF, including files sent as `kind: image`, uses the
-`image` GIF decoder on the same GPU slot.
+NV12 planes for wgpu, with hardware transforms enabled by default. Set
+`IRIS_NO_HW_DECODE` or leave a `hw-decode-attempt` marker in the state
+directory to force software decode; AMD-only machines fall back to software.
+Windows video has no audio by design (the Source Reader never opens an audio
+stream). GIF, including files sent as `kind: image`, uses the `image` GIF
+decoder on the same GPU slot and is capped at 600 frames, 512 MiB total, and
+16,384 px per edge.
 
 A compositor without `zwlr_layer_shell_v1` does not use this decoder for the
 desktop. GIF files, including those sent as `kind: image`, and video files

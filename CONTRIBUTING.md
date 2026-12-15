@@ -1,6 +1,6 @@
-# Contributing to Iris
+# Contributing to Furis
 
-Iris is a live-wallpaper engine. The daemon presents frames. The Tauri app is
+Furis is a live-wallpaper engine. The daemon presents frames. The Tauri app is
 the manager. Changes that blur those two roles are the usual source of review
 comments.
 
@@ -14,7 +14,7 @@ line.
    you are touching.
 2. Search open issues. A bug report belongs in the bug template. A
    vulnerability belongs in a
-   [private advisory](https://github.com/5456SoDa/iris-rust-power-window-11/security/advisories/new),
+   [private advisory](https://github.com/5456SoDa/Furis-Wallpaper/security/advisories/new),
    as [SECURITY.md](SECURITY.md) describes.
 3. Keep the patch limited to the behavior you are changing.
 
@@ -42,6 +42,7 @@ When you change `src/` or the Tauri command list, also run:
 
 ```bash
 bun run build
+bun test
 ```
 
 When you change platform code, also run:

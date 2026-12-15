@@ -8,7 +8,7 @@ body:
     attributes:
       value: |
         Search existing issues first. Security reports go to a
-        [private advisory](https://github.com/5456SoDa/iris-rust-power-window-11/security/advisories/new),
+        [private advisory](https://github.com/5456SoDa/Furis-Wallpaper/security/advisories/new),
         not here.
   - type: textarea
     id: summary
@@ -22,8 +22,8 @@ body:
     attributes:
       label: Surface
       options:
-        - lumora-daemon (Linux)
-        - lumora-daemon (Windows)
+        - furis-daemon (Linux)
+        - furis-daemon (Windows)
         - Manager UI
         - IPC / client
         - Still image or package
@@ -38,7 +38,7 @@ body:
     attributes:
       label: Commit or version
       description: Output of `git rev-parse --short HEAD`, or the release tag.
-      placeholder: 0.1.3
+      placeholder: 0.3.1
     validations:
       required: true
   - type: textarea

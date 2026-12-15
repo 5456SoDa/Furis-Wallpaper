@@ -1,6 +1,6 @@
 # Architecture
 
-Iris is two processes. `iris-daemon` owns monitors, decoding, and presentation.
+Furis is two processes. `furis-daemon` owns monitors, decoding, and presentation.
 The Tauri app is a tray manager and an IPC client. The manager never opens a
 Wayland surface or a wgpu device.
 
@@ -10,7 +10,7 @@ flowchart TB
     UI[React manager]
     Tauri[src-tauri commands and tray]
   end
-  subgraph daemon [iris-daemon]
+  subgraph daemon [furis-daemon]
     Loop[Platform event loop]
     Load[load and loader]
     Policy[Fullscreen and battery policy]
@@ -36,13 +36,14 @@ flowchart TB
 
 | Process | Owns | Must not own |
 | --- | --- | --- |
-| `iris-daemon` | Sockets or pipes, wallpaper slots, GPU surfaces, video decode, webviews, telemetry sampling | The React UI |
-| `iris` (Tauri) | Tray, window, IPC client, package inspection for the library | Wayland, wgpu, FFmpeg, WorkerW |
+| `furis-daemon` | Sockets or pipes, wallpaper slots, GPU surfaces, video decode, webviews, telemetry sampling, playlist rotation timer | The React UI |
+| `furis` (Tauri) | Tray, window, IPC client, package inspection for the library, Safe Mode watchdog | Wayland, wgpu, FFmpeg, WorkerW |
 
-Closing the manager hides the window. The daemon keeps presenting. Quit
-Manager exits the tray process and leaves the daemon running. Stop Wallpaper
-clears every assignment. The `shutdown` IPC method still exists; the tray
-does not send it.
+Closing the manager destroys the window and keeps the daemon running in the
+tray. The tray can rebuild the manager window while the daemon keeps
+presenting. Quit Manager exits the tray process and leaves the daemon running.
+Stop Wallpaper clears every assignment. The `shutdown` IPC method still
+exists; the tray does not send it.
 
 ## Crates
 
@@ -57,8 +58,8 @@ does not send it.
 | `iris-scene` | Parented layers, particle instances, lock-free FFT. Capture uses cpal except on Windows, where WASAPI pushes samples. |
 | `iris-telemetry` | 500 ms CPU, memory, network, and battery sampler. Fullscreen probe for Sway and Win32. |
 | `iris-web` | `wry` webview, `iris://` asset protocol, Wallpaper Engine JavaScript shim. |
-| `iris-daemon` | IPC server and the platform frame loop. |
-| `src-tauri` | Manager shell. Edition 2024. Every other crate is edition 2021. |
+| `iris-daemon` | `furis-daemon` binary: IPC server, shared playlist timer (`playlist.rs`), and the platform frame loop. |
+| `src-tauri` | `furis` binary: manager shell. Edition 2024. Every other crate is edition 2021. |
 
 `cargo test` builds the default members and skips `src-tauri`, so the engine
 suite does not need WebKitGTK. `cargo test --workspace` builds the manager too.
@@ -121,7 +122,7 @@ is reported as AC at full charge.
 - macOS presentation.
 - DMA-BUF or zero-copy video import. Frames are CPU planes, then `write_texture`.
 - Glyph atlases. Scene text is a tinted quad.
-- A config file for the daemon. `DaemonConfig::default()` is what `iris-daemon`
+- A config file for the daemon. `DaemonConfig::default()` is what `furis-daemon`
   serves. Tests pass a config into `run_with`.
 - Reading `RUST_LOG`. The subscriber uses the config filter, which defaults to
   `info`, and writes stderr.

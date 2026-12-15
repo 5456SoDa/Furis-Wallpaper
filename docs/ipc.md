@@ -45,9 +45,15 @@ alone.
 | `pause` | `target` optional | `ack` |
 | `resume` | `target` optional | `ack` |
 | `set_pointer` | `x`, `y` | `ack` |
+| `set_audio` | `target` optional, `muted` optional, `volume` optional | `ack` |
+| `set_playlist` | `items`, `interval_secs`, `shuffle` optional, `enabled` optional | `playlist` |
+| `advance_playlist` | none | `playlist` |
+| `get_playlist` | none | `playlist` |
 | `get_telemetry` | none | `telemetry` |
 
 `pause` and `resume` with no target affect every slot, including web slots.
+`set_audio` with no target changes every output; `muted` and `volume` are each
+optional, and an omitted field leaves the current value unchanged.
 
 ### Monitor target
 
@@ -89,12 +95,77 @@ TypeScript types omit `battery_fps` on purpose so the daemon default applies.
 Validation rejects an empty id, an empty path, an empty connector name, a
 playback rate that is non-finite or outside `(0, 8]`, a volume outside
 `0..=1`, and a frame cap outside `1..=1000`. `set_pointer` rejects non-finite
-coordinates.
+coordinates. `set_audio` rejects a non-finite or out-of-range `volume`.
+
+### Audio and playlist params
+
+`set_audio` changes mute or volume on running wallpapers without a new apply:
+
+```json
+{
+  "target": { "kind": "primary" },
+  "muted": true,
+  "volume": 0.6
+}
+```
+
+All three fields are optional; `target: null` or an omitted target applies to
+every output. `volume` is a linear gain in `0.0..=1.0`.
+
+`set_playlist` replaces the daemon-owned rotation list:
+
+```json
+{
+  "items": [
+    {
+      "id": "still-1",
+      "source": { "kind": "image", "path": "/wallpapers/a.png" },
+      "target": { "kind": "all" }
+    },
+    {
+      "id": "clip-2",
+      "source": { "kind": "video", "path": "/wallpapers/b.mp4" },
+      "target": { "kind": "all" }
+    }
+  ],
+  "interval_secs": 300,
+  "shuffle": false,
+  "enabled": true
+}
+```
+
+`interval_secs` must be between `1` and `86400`; each item is validated with
+the same rules as `apply_wallpaper`. `shuffle` and `enabled` default to
+`false`. The daemon owns the timer (`crates/iris-daemon/src/playlist.rs`), so
+rotation continues while the manager window is closed. `advance_playlist`
+applies the next item immediately.
+
+### Playlist status
+
+`set_playlist`, `advance_playlist`, and `get_playlist` return a `playlist`
+body:
+
+```json
+{
+  "kind": "playlist",
+  "enabled": true,
+  "count": 2,
+  "current_index": 0,
+  "current_id": "still-1",
+  "next_in_secs": 240,
+  "interval_secs": 300
+}
+```
+
+`enabled` is false when the list is empty or the timer is off. `current_index`
+and `current_id` are `null` until an item has been applied; `next_in_secs` is
+`null` while disabled.
 
 ### Status and telemetry
 
 `get_status` returns `running` and one row per GPU or web slot: id, target,
-`playing` | `paused` | `failed`, and an optional message.
+`playing` | `paused` | `failed`, an optional message, and an optional
+`accent_hex` mean colour.
 
 `get_telemetry` returns fractions in `0.0..=1.0` for CPU, memory, network, and
 battery, plus `on_battery`, `charging`, and `fullscreen`. Network rates are

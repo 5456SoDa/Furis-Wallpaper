@@ -1418,7 +1418,7 @@ dependencies = [
 
 [[package]]
 name = "furis"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "hex",
  "image",
@@ -1442,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "furis-daemon"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "calloop",
  "image",
@@ -2335,7 +2335,7 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
 name = "iris-backend-wayland"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "calloop",
  "raw-window-handle",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "iris-backend-windows"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "raw-window-handle",
  "thiserror 2.0.21",
@@ -2359,7 +2359,7 @@ dependencies = [
 
 [[package]]
 name = "iris-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "iris-backend-windows",
  "serde",
@@ -2372,7 +2372,7 @@ dependencies = [
 
 [[package]]
 name = "iris-pkg"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "lz4_flex",
  "serde",
@@ -2382,7 +2382,7 @@ dependencies = [
 
 [[package]]
 name = "iris-render"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "iris-pkg",
  "pollster",
@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "iris-scene"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arc-swap",
  "bytemuck",
@@ -2412,7 +2412,7 @@ dependencies = [
 
 [[package]]
 name = "iris-telemetry"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arc-swap",
  "serde",
@@ -2425,7 +2425,7 @@ dependencies = [
 
 [[package]]
 name = "iris-video"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cpal",
  "ffmpeg-next",
@@ -2437,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "iris-web"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cairo-rs",
  "gtk",
