@@ -350,7 +350,7 @@ fn is_ignored_window(hwnd: windows::Win32::Foundation::HWND) -> bool {
     }
     let end = usize::try_from(length).unwrap_or(0).min(class_buf.len());
     let name = String::from_utf16_lossy(&class_buf[..end]);
-    // The manager window is ours: an open Lumora window must not count as
+    // The manager window is ours: an open Furis window must not count as
     // an occluder, or the wallpaper stays paused while the user watches
     // the manager. Tauri names the class "Tauri Window"; the daemon itself
     // runs in the same process tree, so also skip our own PID.

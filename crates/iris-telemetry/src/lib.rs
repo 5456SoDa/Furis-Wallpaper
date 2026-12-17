@@ -9,6 +9,7 @@
 mod game_mode;
 mod metrics;
 mod power;
+mod session;
 
 pub use game_mode::{
     any_output_covered, coverage_ratio, covers_output, probe_covered, sway_tree_is_fullscreen,
@@ -16,6 +17,7 @@ pub use game_mode::{
 };
 pub use metrics::{percent_unit, unit_interval, Hub, TelemetrySnapshot, DEFAULT_INTERVAL};
 pub use power::{net_unit, PowerSource, PowerState, NET_FULL_SCALE_BPS};
+pub use session::SessionProbe;
 
 /// Fullscreen or borderless-game focus, as of the latest sample.
 pub fn is_fullscreen_app_active(hub: &Hub) -> bool {

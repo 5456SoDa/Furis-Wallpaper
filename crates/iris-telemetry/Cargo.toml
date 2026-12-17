@@ -23,5 +23,8 @@ windows = { version = "0.58", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
 [lints.rust]
 unsafe_code = "deny"
