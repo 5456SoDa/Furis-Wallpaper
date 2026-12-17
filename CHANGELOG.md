@@ -42,6 +42,10 @@ Entries before 0.3.1 use the project's former Lumora name.
 - Autostart path repair works again. Parsing `reg query` output used to return
   early on the key header, so a stale Run entry was never corrected. The
   startup check runs `reg query` without a console window.
+- Video deep sleep no longer hangs the daemon or loses the resume position.
+  The position query used a duplicate handle of the event pipe while a
+  blocking read was pending on it; it now goes through the command writer
+  thread, which skips mpv event lines until the command's own reply arrives.
 - An auto-paused video no longer restarts a dead mpv only to drop it again.
   Resume restarts it once from the remembered position, and mute or volume
   changes made while the player is in deep sleep apply when it starts.

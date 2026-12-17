@@ -265,11 +265,10 @@ struct Inner {
     diag: Arc<Mutex<VecDeque<String>>>,
     /// mpv process id while it runs, so telemetry can count its CPU and RAM.
     pid: u32,
-    /// Write side of the event pipe. Requests sent here get their reply
-    /// (with a request_id) on the reader thread; the writer pipe never reads.
-    query: Mutex<Option<File>>,
-    /// One-shot `time-pos` reply slot, filled by the IPC reader thread.
-    pending_position: Arc<Mutex<Option<mpsc::SyncSender<Option<f64>>>>>,
+    /// One-shot `time-pos` reply slot, filled by the command writer thread.
+    /// Queries go through the command pipe: a blocking read on the event pipe
+    /// would hold its synchronous file object and stall a write on a clone.
+    pending_position: Arc<Mutex<Option<mpsc::SyncSender<Option<f64>>>>>, 
     _job: Option<KillOnClose>,
 }
 
@@ -453,7 +452,6 @@ impl VideoPlayer {
             ipc_failed: Arc::new(AtomicBool::new(false)),
             diag,
             pid: child_pid,
-            query: Mutex::new(None),
             pending_position: Arc::clone(&pending_position),
             _job: job,
         });
@@ -497,15 +495,10 @@ impl VideoPlayer {
             .and_then(|()| rx.write_all(b"\n"))
             .and_then(|()| rx.flush())
             .map_err(|err| Error::decode(path, format!("mpv pipe: {err}")))?;
-        let query_file = rx
-            .try_clone()
-            .map_err(|err| Error::decode(path, format!("mpv pipe: {err}")))?;
-        if let Ok(mut guard) = inner.query.lock() {
-            *guard = Some(query_file);
-        }
         let tx = connect(true)?;
         let (command_tx, command_rx) = mpsc::sync_channel::<String>(32);
         let ipc_failed = Arc::clone(&inner.ipc_failed);
+        let reply_position = Arc::clone(&pending_position);
         thread::Builder::new()
             .name("iris-mpv-writer".to_owned())
             .spawn(move || {
@@ -522,16 +515,31 @@ impl VideoPlayer {
                         ipc_failed.store(true, Ordering::Release);
                         break;
                     }
-                    // mpv answers every command with one JSON line. Drain it,
-                    // or the unread replies fill the pipe buffer and mpv
-                    // stops reading commands after a long session.
-                    let mut reply = String::new();
-                    match replies.read_line(&mut reply) {
-                        Ok(0) | Err(_) => {
-                            ipc_failed.store(true, Ordering::Release);
-                            break;
+                    // mpv answers every command with one reply line, and it
+                    // also sends events (file-loaded, playback-restart, ...)
+                    // on this connection. Drain lines until the reply so the
+                    // pipe never backs up and a position query reads its own
+                    // answer, not an event.
+                    loop {
+                        let mut reply = String::new();
+                        match replies.read_line(&mut reply) {
+                            Ok(0) | Err(_) => {
+                                ipc_failed.store(true, Ordering::Release);
+                                break;
+                            }
+                            Ok(_) => {}
                         }
-                        Ok(_) => {}
+                        if !reply.contains("\"request_id\"") {
+                            continue;
+                        }
+                        if let Some(value) = parse_reply_position(reply.trim_end()) {
+                            if let Ok(mut slot) = reply_position.lock() {
+                                if let Some(tx) = slot.take() {
+                                    let _ = tx.send(value);
+                                }
+                            }
+                        }
+                        break;
                     }
                 }
             })
@@ -550,13 +558,6 @@ impl VideoPlayer {
                         && line.contains("\"data\":true")
                     {
                         ready.store(true, Ordering::Release);
-                    }
-                    if let Some(value) = parse_reply_position(&line) {
-                        if let Ok(mut slot) = pending_position.lock() {
-                            if let Some(tx) = slot.take() {
-                                let _ = tx.send(value);
-                            }
-                        }
                     }
                 }
             });
@@ -645,19 +646,7 @@ impl VideoPlayer {
             *slot = Some(tx);
         }
         let line = r#"{"command":["get_property","time-pos"],"request_id":1}"#;
-        let sent = {
-            let Ok(mut guard) = self.inner.query.lock() else {
-                return None;
-            };
-            match guard.as_mut() {
-                Some(file) => file
-                    .write_all(line.as_bytes())
-                    .and_then(|()| file.write_all(b"\n"))
-                    .and_then(|()| file.flush())
-                    .is_ok(),
-                None => false,
-            }
-        };
+        let sent = self.inner.send_line(line);
         let value = if sent {
             rx.recv_timeout(Duration::from_millis(400)).ok().flatten()
         } else {
