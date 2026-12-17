@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
@@ -311,7 +318,11 @@ export function SettingsPanel({
   }
 
   const showGnome = Boolean(extStatus?.gnome);
-  const navItems: { id: string; key: TranslationKey; icon: any }[] = [
+  const navItems: {
+    id: string;
+    key: TranslationKey;
+    icon: ComponentType<{ size?: number; className?: string }>;
+  }[] = [
     { id: "settings-appearance", key: "settings.appearance", icon: IconSliders },
     { id: "settings-library", key: "settings.library", icon: IconFolder },
     { id: "settings-playback", key: "settings.playback", icon: IconPlay },
@@ -379,7 +390,7 @@ export function SettingsPanel({
               ) : null}
               {(() => {
                 const Icon = item.icon;
-                return Icon ? <Icon size={14} className="shrink-0 opacity-80" /> : null;
+                return <Icon size={14} className="shrink-0 opacity-80" />;
               })()}
               {t(language, item.key)}
             </a>

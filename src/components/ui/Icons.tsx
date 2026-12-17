@@ -19,30 +19,21 @@ function baseProps(size: number, props: IconProps) {
   };
 }
 
+/**
+ * The app mark: the Neon Aurora "F" icon, drawn from the same PNG the
+ * window and installer icons use so the brand has one source.
+ */
 export function FurisMark({ size = 28, className = "" }: { size?: number; className?: string }) {
   return (
-    <svg
+    <img
+      src="/icon-128.png"
       width={size}
       height={size}
-      viewBox="0 0 32 32"
-      fill="none"
+      alt=""
       aria-hidden="true"
-      className={className}
-    >
-      <defs>
-        <linearGradient id="furisMarkGrad" x1="6" y1="4" x2="26" y2="28" gradientUnits="userSpaceOnUse">
-          <stop stopColor="var(--primary, #8C90FF)" />
-          <stop offset="0.55" stopColor="#8C90FF" />
-          <stop offset="1" stopColor="var(--primary-hover, #A3A6FF)" />
-        </linearGradient>
-      </defs>
-      <g stroke="url(#furisMarkGrad)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M8.46 8.92A9.2 9.2 0 0 1 23.54 8.92" />
-        <path d="M8.46 8.92A9.2 9.2 0 0 1 23.54 8.92" transform="rotate(120 16 16)" />
-        <path d="M8.46 8.92A9.2 9.2 0 0 1 23.54 8.92" transform="rotate(240 16 16)" />
-      </g>
-      <circle cx="16" cy="16" r="2.2" fill="url(#furisMarkGrad)" />
-    </svg>
+      draggable={false}
+      className={`select-none ${className}`}
+    />
   );
 }
 

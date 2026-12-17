@@ -49,6 +49,9 @@ interface LibraryViewProps {
   language: Language;
   selectedPath: string | null;
   initialPath: string;
+  /** False until settings have been read from storage; the first folder
+   * load must wait for it or a saved library path is replaced by the default. */
+  ready?: boolean;
   favorites: SavedWallpaper[];
   activeWallpapers: WallpaperStatus[];
   viewMode: LibraryViewMode;
@@ -248,6 +251,7 @@ export function LibraryView({
   language,
   selectedPath,
   initialPath,
+  ready = true,
   favorites,
   activeWallpapers,
   viewMode,
@@ -406,7 +410,7 @@ export function LibraryView({
   );
 
   useEffect(() => {
-    if (startedRef.current) return;
+    if (!ready || startedRef.current) return;
     startedRef.current = true;
     void (async () => {
       try {
@@ -417,7 +421,7 @@ export function LibraryView({
         setLoading(false);
       }
     })();
-  }, [initialPath, openFolder]);
+  }, [ready, initialPath, openFolder]);
 
   useEffect(() => {
     if (!refreshKey) return;

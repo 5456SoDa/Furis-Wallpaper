@@ -1087,6 +1087,7 @@ function App() {
                 language={settings.language}
                 selectedPath={inspection?.path ?? null}
                 initialPath={settings.libraryPath}
+                ready={hydrated}
                 refreshKey={libraryRefresh}
                 favorites={settings.favorites}
                 activeWallpapers={daemon.wallpapers}
