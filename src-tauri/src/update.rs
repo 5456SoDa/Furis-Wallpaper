@@ -18,6 +18,9 @@ use crate::commands::{RELEASES_LATEST_URL, compare_versions};
 
 const MAX_UPDATE_BYTES: u64 = 400 * 1024 * 1024;
 const MAX_TAG_BYTES: usize = 64;
+/// The release metadata is a small JSON document; cap it so a broken or
+/// hostile server cannot make the manager buffer an unbounded body.
+const MAX_RELEASE_JSON: usize = 2 * 1024 * 1024;
 /// A 400 MiB download must not be cut off by one total request deadline.
 /// Connect and stalled-read deadlines still fail a dead network quickly.
 const UPDATE_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -176,7 +179,7 @@ pub(crate) fn select_asset(
 }
 
 async fn fetch_latest_release(client: &reqwest::Client) -> Result<serde_json::Value, String> {
-    let response = client
+    let mut response = client
         .get(RELEASES_LATEST_URL)
         .send()
         .await
@@ -187,10 +190,17 @@ async fn fetch_latest_release(client: &reqwest::Client) -> Result<serde_json::Va
             response.status()
         ));
     }
-    let bytes = response
-        .bytes()
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|err| format!("update: {err}"))?;
+        .map_err(|err| format!("update: {err}"))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > MAX_RELEASE_JSON {
+            return Err("update: release metadata is too large".to_owned());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     serde_json::from_slice(&bytes).map_err(|err| format!("update: invalid release JSON ({err})"))
 }
 
@@ -202,8 +212,32 @@ fn update_dir(tag: &str) -> Result<PathBuf, String> {
     if safe.is_empty() || safe.contains("..") {
         return Err("update: release tag is invalid".to_owned());
     }
-    let root = std::env::temp_dir().join("furis-update");
-    Ok(root.join(safe))
+    // A private folder per download, created non-recursively under the temp
+    // folder with an unpredictable name and mode 0700 on Unix. A shared
+    // folder such as `/tmp/furis-update` could be planted by another local
+    // user, who could then swap the verified package before `pkexec dpkg`
+    // opens it.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|span| span.as_nanos())
+        .unwrap_or(0);
+    let root = std::env::temp_dir().join(format!("furis-update-{}-{nanos}", std::process::id()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+            .create(&root)
+            .map_err(|err| format!("update: {}: {err}", root.display()))?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(&root).map_err(|err| format!("update: {}: {err}", root.display()))?;
+    }
+    let dir = root.join(safe);
+    fs::create_dir(&dir).map_err(|err| format!("update: {}: {err}", dir.display()))?;
+    Ok(dir)
 }
 
 #[cfg(test)]
@@ -298,9 +332,11 @@ fn launch_installer(app: tauri::AppHandle, path: &Path) -> Result<UpdateOutcome,
 }
 
 #[cfg(target_os = "linux")]
-fn launch_installer(app: tauri::AppHandle, path: &Path) -> Result<UpdateOutcome, String> {
+fn launch_installer(_app: tauri::AppHandle, path: &Path) -> Result<UpdateOutcome, String> {
     // A .deb needs root. pkexec asks the desktop polkit agent; when that is
     // missing, hand the verified package to the desktop's installer instead.
+    // The manager stays open here: a cancelled polkit prompt must not close
+    // the app, and Linux lets dpkg replace files of a running process.
     if std::process::Command::new("pkexec")
         .arg("dpkg")
         .arg("-i")
@@ -308,7 +344,6 @@ fn launch_installer(app: tauri::AppHandle, path: &Path) -> Result<UpdateOutcome,
         .spawn()
         .is_ok()
     {
-        schedule_exit(app);
         return Ok(UpdateOutcome {
             method: "installer-started".to_owned(),
             path: path.display().to_string(),
@@ -348,11 +383,19 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<UpdateOutcome, Stri
     }
     let asset = select_asset(&release, std::env::consts::OS, std::env::consts::ARCH)?;
     let dir = update_dir(&tag)?;
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|err| format!("update: {}: {err}", dir.display()))?;
     let path = dir.join(&asset.name);
-    download_and_verify(&client, &asset, &path).await?;
-    launch_installer(app, &path)
+    let result = match download_and_verify(&client, &asset, &path).await {
+        Ok(()) => launch_installer(app, &path),
+        Err(err) => Err(err),
+    };
+    if result.is_err() {
+        // A failed download leaves a large partial file behind. The private
+        // root is ours alone, so remove it (the installer keeps it on success).
+        if let Some(root) = dir.parent() {
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+    result
 }
 
 #[cfg(test)]

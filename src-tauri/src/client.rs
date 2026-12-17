@@ -62,9 +62,11 @@ pub enum ClientError {
 impl ClientError {
     /// Errors where one immediate retry is safe/useful. A timeout is not
     /// retried: the daemon may still execute the first request, and a second
-    /// 60 s wait would double the UI stall.
+    /// 60 s wait would double the UI stall. A protocol error is not retried
+    /// either: the request already ran and the reply was malformed, so a
+    /// retry could duplicate a side effect (apply, import, shutdown).
     fn should_retry(&self) -> bool {
-        matches!(self, Self::Connect(_) | Self::Io(_) | Self::Protocol(_))
+        matches!(self, Self::Connect(_) | Self::Io(_))
     }
 
     /// The stream cannot be trusted after these errors. A timeout leaves a

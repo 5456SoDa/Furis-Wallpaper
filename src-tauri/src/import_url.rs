@@ -38,7 +38,8 @@ pub async fn import_media_url(url: String) -> Result<ImportedMedia, String> {
         return Err(format!("download: HTTP {}", response.status()));
     }
     let final_url = response.url().clone();
-    if let Some(length) = response.content_length() {
+    let declared_length = response.content_length();
+    if let Some(length) = declared_length {
         if length > MAX_BYTES {
             return Err("download: file is larger than 512 MiB".to_owned());
         }
@@ -117,6 +118,12 @@ pub async fn import_media_url(url: String) -> Result<ImportedMedia, String> {
         return Err(err);
     }
     let (destination, total) = result?;
+    if let Some(length) = declared_length {
+        if total != length {
+            let _ = fs::remove_file(&destination);
+            return Err("download: the file ended early".to_owned());
+        }
+    }
     Ok(ImportedMedia {
         path: destination.display().to_string(),
         kind: kind.to_owned(),
@@ -131,6 +138,9 @@ async fn fetch(start: reqwest::Url) -> Result<reqwest::Response, String> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(180))
         .user_agent(concat!("Furis/", env!("CARGO_PKG_VERSION")))
+        // A system proxy would resolve the host again and bypass the address
+        // pinning below, so direct downloads never use one.
+        .no_proxy()
         .build()
         .map_err(|err| format!("download: {err}"))?;
     let mut url = start;
@@ -145,6 +155,7 @@ async fn fetch(start: reqwest::Url) -> Result<reqwest::Response, String> {
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(180))
                 .user_agent(concat!("Furis/", env!("CARGO_PKG_VERSION")))
+                .no_proxy()
                 .resolve_to_addrs(&host, &addresses)
                 .build()
                 .map_err(|err| format!("download: {err}"))?
