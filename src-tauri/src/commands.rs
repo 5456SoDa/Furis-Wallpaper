@@ -375,10 +375,15 @@ fn video_thumb_data_url(path: &Path) -> Option<String> {
     let out = thumb_cache_file(path, stamp);
     if !out.is_file() {
         // Write to a per-call temp file and rename, so two workers racing on
-        // the same video cannot interleave into one corrupt cache file.
+        // the same video cannot interleave into one corrupt cache file. The
+        // name keeps a `.png` extension: ffmpeg picks the output format from it.
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = out.with_extension(format!("tmp-{}-{seq}", std::process::id()));
+        let stem = out
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("thumb.png");
+        let tmp = out.with_file_name(format!("{stem}.{}-{seq}.tmp.png", std::process::id()));
         let mut cmd = std::process::Command::new("ffmpeg");
         cmd.args(["-y", "-v", "error", "-ss", "1", "-i"])
             .arg(path)
@@ -391,8 +396,16 @@ fn video_thumb_data_url(path: &Path) -> Option<String> {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000);
         }
-        if !run_with_timeout(&mut cmd, FFMPEG_TIMEOUT) || fs::rename(&tmp, &out).is_err() {
+        // Another worker may win the race for the same cache file. A failed
+        // rename is fine when the destination now exists.
+        if run_with_timeout(&mut cmd, FFMPEG_TIMEOUT) {
+            if fs::rename(&tmp, &out).is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+        } else {
             let _ = fs::remove_file(&tmp);
+        }
+        if !out.is_file() {
             return None;
         }
     }
@@ -555,13 +568,13 @@ fn probe_duration_cached(path: &Path, mtime_secs: u64, allow_probe: bool) -> Opt
 fn probe_duration_secs(path: &Path) -> Option<u64> {
     let mut cmd = std::process::Command::new("ffprobe");
     cmd.args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-        ])
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+    ])
     .arg(path)
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::null());
@@ -570,12 +583,40 @@ fn probe_duration_secs(path: &Path) -> Option<u64> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output().ok()?;
+    let out = output_with_timeout(&mut cmd, std::time::Duration::from_secs(5))?;
     if !out.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
     text.trim().parse::<f64>().ok().map(|d| d.max(0.0) as u64)
+}
+
+/// Run a command with piped stdout and wait no longer than `timeout`.
+///
+/// `Command::output` has no deadline: a hung child (malformed media, a dead
+/// network share) would pin a blocking-pool thread forever.
+fn output_with_timeout(
+    cmd: &mut std::process::Command,
+    timeout: std::time::Duration,
+) -> Option<std::process::Output> {
+    use std::time::Instant;
+
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            // The pipes are drained by wait_with_output after the exit.
+            Ok(Some(_)) => return child.wait_with_output().ok(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
 }
 
 /// Limits for every preview decode: 32 MiB of decoder allocations and a
@@ -914,9 +955,15 @@ fn lookup_entry<'a>(package: &'a Package, path: &str) -> Option<&'a [u8]> {
 
 fn preview_file(root: &Path, relative: &str) -> Option<String> {
     let relative = safe_relative(relative)?;
-    let path = root.join(&relative);
-    let meta = fs::symlink_metadata(&path).ok()?;
-    if !meta.file_type().is_file() || meta.len() > THUMB_LIMIT {
+    // Resolve both sides: a symlinked subdirectory inside the scene root
+    // must not let project.json read a file outside it.
+    let root = root.canonicalize().ok()?;
+    let path = root.join(&relative).canonicalize().ok()?;
+    if !path.starts_with(&root) {
+        return None;
+    }
+    let meta = fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > THUMB_LIMIT {
         return None;
     }
     let image = decode_file(&path).or_else(|| {
@@ -958,7 +1005,13 @@ fn decode_tex(bytes: &[u8]) -> Option<image::DynamicImage> {
         }
         MipContent::Encoded { kind, bytes } => match kind {
             ImageKind::Png | ImageKind::Jpeg | ImageKind::Gif | ImageKind::Bmp => {
-                image::load_from_memory(bytes).ok()
+                // Same decoder limits as every other preview path: a tiny
+                // encoded file can claim a giant canvas.
+                let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+                    .with_guessed_format()
+                    .ok()?;
+                reader.limits(preview_limits());
+                reader.decode().ok()
             }
             ImageKind::Tiff | ImageKind::Mp4 | ImageKind::Unknown | ImageKind::Other(_) => None,
         },
@@ -1278,8 +1331,10 @@ fn autostart_enabled() -> bool {
 /// 0.1.1 NSIS in LocalAppData). The daemon file there is gone.
 #[cfg(windows)]
 fn autostart_command_named(value_name: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt;
     let output = std::process::Command::new("reg")
         .args(["query", RUN_KEY, "/v", value_name])
+        .creation_flags(0x0800_0000)
         .output()
         .ok()?;
     if !output.status.success() {
@@ -1289,14 +1344,22 @@ fn autostart_command_named(value_name: &str) -> Option<String> {
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         // Lines look like:    LumoraDaemon REG_SZ    "C:\\path\\furis-daemon.exe"
-        let _name = parts.next()?;
-        let kind = parts.next()?;
+        // The header line of `reg query` has only a key and no value; skip it
+        // instead of giving up on the whole output.
+        let Some(_name) = parts.next() else {
+            continue;
+        };
+        let Some(kind) = parts.next() else {
+            continue;
+        };
         if !kind.eq_ignore_ascii_case("REG_SZ") {
             continue;
         }
         let _ = parts.next();
         // The value is everything after the REG_SZ token.
-        let after = line.splitn(2, "REG_SZ").nth(1)?;
+        let Some(after) = line.splitn(2, "REG_SZ").nth(1) else {
+            continue;
+        };
         let value = after.trim().trim_matches('"').to_owned();
         if !value.is_empty() {
             return Some(value);
@@ -1836,14 +1899,22 @@ pub async fn check_latest_release() -> Option<String> {
     let client = reqwest::Client::builder()
         .user_agent(concat!("furis/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(8))
+        .https_only(true)
         .build()
         .ok()?;
-    let resp = client.get(RELEASES_LATEST_URL).send().await.ok()?;
+    let mut resp = client.get(RELEASES_LATEST_URL).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
-    let text = resp.text().await.ok()?;
-    let body: serde_json::Value = serde_json::from_str(&text).ok()?;
+    const MAX_RELEASE_JSON: usize = 2 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_RELEASE_JSON {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let body: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     let tag = body
         .get("tag_name")?
         .as_str()?
@@ -2122,6 +2193,13 @@ fn lock_workshop_manifest() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn load_workshop_items(manifest: &Path) -> Vec<WorkshopInstalledItem> {
+    const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
+    let Ok(meta) = fs::symlink_metadata(manifest) else {
+        return Vec::new();
+    };
+    if !meta.file_type().is_file() || meta.len() > MAX_MANIFEST_BYTES {
+        return Vec::new();
+    }
     fs::read(manifest)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -2134,7 +2212,17 @@ fn save_workshop_items(manifest: &Path, items: &[WorkshopInstalledItem]) -> Resu
             .map_err(|err| format!("workshop: {}: {err}", parent.display()))?;
     }
     let data = serde_json::to_vec_pretty(items).map_err(|err| format!("workshop: {err}"))?;
-    fs::write(manifest, data).map_err(|err| format!("workshop: {}: {err}", manifest.display()))
+    // Write a sibling temp file and rename it over the manifest so a crash
+    // mid-write cannot truncate the list and leak installed files.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = manifest.with_extension(format!("json.{}-{seq}.tmp", std::process::id()));
+    fs::write(&tmp, data).map_err(|err| format!("workshop: {}: {err}", tmp.display()))?;
+    if let Err(err) = fs::rename(&tmp, manifest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("workshop: {}: {err}", manifest.display()));
+    }
+    Ok(())
 }
 
 fn remove_workshop_file(path: &Path, imports: &Path) -> Result<(), String> {
