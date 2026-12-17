@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minus, Square, X } from "lucide-react";
 import { t, type Language } from "../i18n";
@@ -30,6 +31,12 @@ export function TitleBar({ language }: { language: Language }) {
   if (!available) return null;
   const win = getCurrentWindow();
 
+  const startDrag = (event: ReactMouseEvent) => {
+    // Only the left drag area initiates a window move; buttons keep their own handlers.
+    if (event.button !== 0) return;
+    void win.startDragging().catch(() => {});
+  };
+
   const btn =
     "flex h-8 w-10 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground";
 
@@ -40,7 +47,7 @@ export function TitleBar({ language }: { language: Language }) {
       role="banner"
       aria-label="Furis"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 pr-2 pl-3" data-tauri-drag-region>
+      <div className="flex min-w-0 flex-1 items-center gap-2 pr-2 pl-3" data-tauri-drag-region onMouseDown={startDrag}>
         <FurisMark size={18} className="pointer-events-none shrink-0" />
         <span className="pointer-events-none truncate font-display text-[13px] leading-none font-semibold tracking-[-0.01em] text-foreground">
           Furis

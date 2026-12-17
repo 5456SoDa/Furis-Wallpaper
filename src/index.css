@@ -391,6 +391,7 @@
 
 .scroll-stable {
   scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 
 ::-webkit-scrollbar {

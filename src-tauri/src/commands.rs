@@ -353,16 +353,19 @@ fn video_thumb_data_url(path: &Path) -> Option<String> {
     prune_thumb_cache(&cache_dir, std::time::SystemTime::now());
     let out = thumb_cache_file(path, stamp);
     if !out.is_file() {
-        let ok = std::process::Command::new("ffmpeg")
-            .args(["-y", "-v", "error", "-ss", "1", "-i"])
+        let mut cmd = std::process::Command::new("ffmpeg");
+        cmd.args(["-y", "-v", "error", "-ss", "1", "-i"])
             .arg(path)
             .args(["-frames:v", "1", "-vf", "scale=384:-2"])
             .arg(&out)
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
         if !ok {
             return None;
         }
@@ -500,8 +503,8 @@ fn probe_duration_cached(path: &Path, mtime_secs: u64, allow_probe: bool) -> Opt
 }
 
 fn probe_duration_secs(path: &Path) -> Option<u64> {
-    let out = std::process::Command::new("ffprobe")
-        .args([
+    let mut cmd = std::process::Command::new("ffprobe");
+    cmd.args([
             "-v",
             "error",
             "-show_entries",
@@ -511,9 +514,13 @@ fn probe_duration_secs(path: &Path) -> Option<u64> {
         ])
         .arg(path)
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
     }

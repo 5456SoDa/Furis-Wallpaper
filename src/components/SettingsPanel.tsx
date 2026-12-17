@@ -25,7 +25,7 @@ import {
 import type { ExtensionStatus, ScaleMode } from "../types";
 import { t, type Language, type TranslationKey } from "../i18n";
 import { useUiStore } from "../store";
-import { IconCheckCircle, IconFolder, IconKeyboard, IconLink, IconRefresh, IconStop } from "./ui/Icons";
+import { IconCheckCircle, IconFolder, IconKeyboard, IconLink, IconPlay, IconRefresh, IconSliders, IconStop } from "./ui/Icons";
 import { Badge, Button, SegmentedControl, Slider, Switch } from "./ui/Primitives";
 
 interface SettingsPanelProps {
@@ -307,13 +307,13 @@ export function SettingsPanel({
   }
 
   const showGnome = Boolean(extStatus?.gnome);
-  const navItems: { id: string; key: TranslationKey }[] = [
-    { id: "settings-appearance", key: "settings.appearance" },
-    { id: "settings-library", key: "settings.library" },
-    { id: "settings-playback", key: "settings.playback" },
-    { id: "settings-performance", key: "settings.performance" },
-    ...(showGnome ? [{ id: "settings-gnome", key: "settings.gnome" as TranslationKey }] : []),
-    { id: "settings-about", key: "settings.about" },
+  const navItems: { id: string; key: TranslationKey; icon: any }[] = [
+    { id: "settings-appearance", key: "settings.appearance", icon: IconSliders },
+    { id: "settings-library", key: "settings.library", icon: IconFolder },
+    { id: "settings-playback", key: "settings.playback", icon: IconPlay },
+    { id: "settings-performance", key: "settings.performance", icon: IconSliders },
+    ...(showGnome ? [{ id: "settings-gnome", key: "settings.gnome" as TranslationKey, icon: IconSliders }] : []),
+    { id: "settings-about", key: "settings.about", icon: IconLink },
   ];
   const [activeSection, setActiveSection] = useState<string>("settings-appearance");
   useEffect(() => {
@@ -361,7 +361,7 @@ export function SettingsPanel({
                   block: "start",
                 });
               }}
-              className={`relative rounded-[var(--radius-sm)] py-2 pr-2 pl-3 text-[13px] font-medium transition-colors ${
+              className={`relative flex items-center gap-2 rounded-[var(--radius-sm)] py-2 pr-2 pl-3 text-[13px] font-medium transition-colors ${
                 active
                   ? "text-foreground"
                   : "text-muted-foreground hover:bg-surface-2 hover:text-foreground"
@@ -373,6 +373,10 @@ export function SettingsPanel({
                   className="absolute top-2 bottom-2 left-0 w-[2px] rounded-full bg-primary"
                 />
               ) : null}
+              {(() => {
+                const Icon = item.icon;
+                return Icon ? <Icon size={14} className="shrink-0 opacity-80" /> : null;
+              })()}
               {t(language, item.key)}
             </a>
           );

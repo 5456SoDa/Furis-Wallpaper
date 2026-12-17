@@ -344,6 +344,11 @@ impl VideoPlayer {
         if let Some(dir) = exe.parent() {
             command.current_dir(dir);
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
         let mut child = command
             .spawn()
             .map_err(|err| Error::open(path, format!("start mpv: {err}")))?;
