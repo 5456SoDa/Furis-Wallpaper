@@ -131,7 +131,10 @@ impl AudioEngine {
 /// Latest spectrum when the engine is running, otherwise all zeros.
 /// Does not start the engine or its thread.
 pub fn snapshot_current() -> AudioFftData {
-    ENGINE.get().map(|engine| engine.snapshot()).unwrap_or_default()
+    ENGINE
+        .get()
+        .map(|engine| engine.snapshot())
+        .unwrap_or_default()
 }
 
 /// Pause or resume the FFT thread when the engine was started. No effect

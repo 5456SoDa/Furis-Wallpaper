@@ -785,8 +785,32 @@ fn push_video(
     shared: &Shared,
     last_pts: &mut f64,
 ) -> Result<(), String> {
-    send_video(decoder, Some(packet))?;
-    drain_video(
+    // `send_packet` returns EAGAIN when the decoder still has output frames.
+    // Dropping the packet there loses video; drain first and resend it.
+    let mut attempts = 0u32;
+    loop {
+        match decoder.send_packet(packet) {
+            Ok(()) => break,
+            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => {
+                let drained = drain_video(
+                    decoder,
+                    scaler,
+                    time_base,
+                    offset,
+                    coded_height,
+                    shared,
+                    last_pts,
+                    false,
+                )?;
+                attempts = attempts.saturating_add(1);
+                if retry_after_eagain(drained, attempts) == EagainStep::GiveUp {
+                    return Err("decoder refused a packet after draining its output".to_owned());
+                }
+            }
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+    let _ = drain_video(
         decoder,
         scaler,
         time_base,
@@ -795,7 +819,24 @@ fn push_video(
         shared,
         last_pts,
         false,
-    )
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EagainStep {
+    Retry,
+    GiveUp,
+}
+
+/// Only retry EAGAIN when draining made progress; a decoder that produces no
+/// frame and still refuses the packet would otherwise spin forever.
+fn retry_after_eagain(drained: usize, attempts: u32) -> EagainStep {
+    if drained == 0 || attempts >= 32 {
+        EagainStep::GiveUp
+    } else {
+        EagainStep::Retry
+    }
 }
 
 fn drain_video(
@@ -807,14 +848,16 @@ fn drain_video(
     shared: &Shared,
     last_pts: &mut f64,
     eof: bool,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     if eof {
         decoder.send_eof().map_err(|err| err.to_string())?;
     }
+    let mut drained = 0usize;
     loop {
         let mut frame = ffmpeg::frame::Video::empty();
         match decoder.receive_frame(&mut frame) {
             Ok(()) => {
+                drained += 1;
                 if let Some(picture) = publish_frame(
                     &frame,
                     scaler,
@@ -829,27 +872,15 @@ fn drain_video(
                 // Dropping `frame` calls av_frame_free, which unreferences it
                 // after the planes have been copied.
             }
-            Err(ffmpeg::Error::Eof) => return Ok(()),
-            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => return Ok(()),
+            Err(ffmpeg::Error::Eof) => return Ok(drained),
+            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => {
+                return Ok(drained);
+            }
             Err(err) => {
                 tracing::warn!("receive frame: {err}");
-                return Ok(());
+                return Ok(drained);
             }
         }
-    }
-}
-
-fn send_video(
-    decoder: &mut ffmpeg::decoder::Video,
-    packet: Option<&ffmpeg::Packet>,
-) -> Result<(), String> {
-    let Some(packet) = packet else {
-        return Ok(());
-    };
-    match decoder.send_packet(packet) {
-        Ok(()) => Ok(()),
-        Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => Ok(()),
-        Err(err) => Err(err.to_string()),
     }
 }
 
@@ -1122,6 +1153,13 @@ fn rate_of(rational: Rational) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eagain_retries_only_while_frames_were_drained() {
+        assert_eq!(retry_after_eagain(1, 1), EagainStep::Retry);
+        assert_eq!(retry_after_eagain(0, 1), EagainStep::GiveUp);
+        assert_eq!(retry_after_eagain(3, 32), EagainStep::GiveUp);
+    }
 
     #[test]
     fn missing_file_names_the_path() {

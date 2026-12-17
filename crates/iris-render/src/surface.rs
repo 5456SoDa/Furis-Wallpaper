@@ -735,9 +735,9 @@ fn aligned_rows<'a>(
         .map_err(|_| Error::Upload(format!("stride {padded} does not fit in u32")))?;
     if stride == padded {
         // Fast path: hand the source rows to write_texture as they are.
-        let source = data.get(..bytes).ok_or_else(|| {
-            Error::Upload(format!("plane is {} bytes, need {bytes}", data.len()))
-        })?;
+        let source = data
+            .get(..bytes)
+            .ok_or_else(|| Error::Upload(format!("plane is {} bytes, need {bytes}", data.len())))?;
         return Ok((stride_u32, source));
     }
     if staging.len() != bytes {

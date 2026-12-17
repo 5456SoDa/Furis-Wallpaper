@@ -49,9 +49,30 @@ struct Slot {
     last_present: Option<Instant>,
     dirty: bool,
     media_origin: Option<Instant>,
+    /// Restart backoff after the mpv child died.
+    video_retry: Option<VideoRetry>,
     /// Declared last so it drops after `surface` and after `asset` (the mpv
     /// process quits before the window it draws into goes away).
     window: DesktopWindow,
+}
+
+/// Bounded backoff for restarting a dead mpv child.
+struct VideoRetry {
+    attempts: u32,
+    next: Instant,
+}
+
+/// Restart attempts before a video slot is marked failed.
+const VIDEO_RESTART_ATTEMPTS: u32 = 5;
+const VIDEO_RESTART_DELAY: Duration = Duration::from_secs(2);
+const VIDEO_RESTART_MAX_DELAY: Duration = Duration::from_secs(30);
+
+/// Exponential backoff, capped: 2 s, 4 s, 8 s, 16 s, then 30 s.
+fn video_restart_delay(attempts: u32) -> Duration {
+    let shift = attempts.saturating_sub(1).min(4);
+    VIDEO_RESTART_DELAY
+        .saturating_mul(1 << shift)
+        .min(VIDEO_RESTART_MAX_DELAY)
 }
 
 struct MediaClock {
@@ -369,18 +390,31 @@ impl App {
         let on_battery = self.telemetry.snapshot().on_battery;
         let mut animating = false;
         let mut cap: Option<u32> = None;
+        let mut dirty_wait: Option<Duration> = None;
         for slot in self.slots.values() {
-            if slot.state != RunState::Playing {
-                continue;
-            }
             // Video is drawn by mpv on its own frame clock, so only scenes
-            // and GIFs need the daemon to wake for each frame.
-            if !matches!(slot.asset, Asset::Scene(_) | Asset::Gif(_)) {
-                continue;
+            // and GIFs need the daemon to wake for each frame. A battery
+            // static slot already painted its one frame and stays idle.
+            let animated = matches!(slot.asset, Asset::Scene(_) | Asset::Gif(_));
+            if animates(
+                animated,
+                slot.state,
+                slot.config.battery_static,
+                on_battery,
+                slot.dirty,
+            ) {
+                animating = true;
+                cap = crate::policy::min_cap(
+                    cap,
+                    crate::policy::effective_fps(&slot.config, on_battery),
+                );
             }
-            animating = true;
-            cap =
-                crate::policy::min_cap(cap, crate::policy::effective_fps(&slot.config, on_battery));
+            if needs_frame(slot.dirty, slot.state, slot.surface.is_some()) {
+                let slot_cap = crate::policy::effective_fps(&slot.config, on_battery);
+                let wait =
+                    crate::policy::cap_wait(slot.last_present, slot_cap).unwrap_or(Duration::ZERO);
+                dirty_wait = Some(dirty_wait.map_or(wait, |current| current.min(wait)));
+            }
         }
         if self
             .webs
@@ -393,12 +427,8 @@ impl App {
             // Wake as often as the strictest cap allows: a 30 fps cap means
             // 33 ms, not the old fixed 16 ms.
             crate::policy::frame_period(cap)
-        } else if self
-            .slots
-            .values()
-            .any(|slot| needs_frame(slot.dirty, slot.state))
-        {
-            Duration::ZERO
+        } else if let Some(wait) = dirty_wait {
+            wait
         } else {
             // Idle: wake twice a second is enough to notice a display
             // change or an Explorer restart (both also arrive as window
@@ -491,6 +521,7 @@ impl App {
         self.playlist_step();
         self.restore_step();
         self.missing_slot_step();
+        self.video_supervision_step();
         self.eco_qos_step();
         match pump_messages() {
             PumpEvent::DisplayChange => self.hotplug(),
@@ -566,6 +597,64 @@ impl App {
                     width: monitor.width_px,
                     height: monitor.height_px,
                 });
+            }
+        }
+    }
+
+    /// Restart an mpv child that died while its slot still owns the output.
+    ///
+    /// mpv can crash on a broken file or a GPU reset. Without this the video
+    /// slot would stay black forever: nothing else notices the dead child.
+    fn video_supervision_step(&mut self) {
+        let now = Instant::now();
+        for slot in self.slots.values_mut() {
+            let Asset::Video(video) = &slot.asset else {
+                continue;
+            };
+            let Some(player) = &video.player else {
+                continue;
+            };
+            if player.is_alive() {
+                slot.video_retry = None;
+                continue;
+            }
+            if slot
+                .video_retry
+                .as_ref()
+                .is_some_and(|retry| now < retry.next)
+            {
+                continue;
+            }
+            let attempts = slot.video_retry.as_ref().map_or(0, |retry| retry.attempts) + 1;
+            if attempts > VIDEO_RESTART_ATTEMPTS {
+                slot.state = RunState::Failed;
+                slot.message = Some("mpv stopped and could not be restarted".to_owned());
+                slot.video_retry = None;
+                continue;
+            }
+            let paused = slot.state != RunState::Playing;
+            if let Asset::Video(video) = &mut slot.asset {
+                video.player = None;
+            }
+            match start_video(&mut slot.asset, &slot.window, slot.config.scale) {
+                Ok(()) => {
+                    if paused {
+                        if let Asset::Video(video) = &slot.asset {
+                            if let Some(player) = &video.player {
+                                player.set_paused(true);
+                            }
+                        }
+                    }
+                    slot.video_retry = None;
+                    tracing::info!("restarted mpv on {}", slot.device_name);
+                }
+                Err(err) => {
+                    tracing::warn!("restart mpv on {}: {err}", slot.device_name);
+                    slot.video_retry = Some(VideoRetry {
+                        attempts,
+                        next: now + video_restart_delay(attempts),
+                    });
+                }
             }
         }
     }
@@ -675,17 +764,19 @@ impl App {
     /// Start loopback capture and the FFT thread only while a playing
     /// wallpaper needs audio, and stop both when none does.
     fn audio_step(&mut self) {
-        let wanted = self.slots.values().any(|slot| {
-            slot.state == RunState::Playing && matches!(&slot.asset, Asset::Scene(_))
-        }) || self
-            .webs
-            .values()
-            .any(|slot| slot.state == RunState::Playing && slot.config.audio_reactive);
+        let wanted =
+            self.slots.values().any(|slot| {
+                slot.state == RunState::Playing && matches!(&slot.asset, Asset::Scene(_))
+            }) || self
+                .webs
+                .values()
+                .any(|slot| slot.state == RunState::Playing && slot.config.audio_reactive);
         if wanted && self.audio.is_none() {
             let engine = AudioEngine::shared();
             engine.set_active(true);
-            self.audio =
-                Some(Loopback::start(move |samples, rate| engine.push_loopback(samples, rate)));
+            self.audio = Some(Loopback::start(move |samples, rate| {
+                engine.push_loopback(samples, rate)
+            }));
         } else if !wanted && self.audio.is_some() {
             self.audio = None;
             iris_scene::set_audio_active(false);
@@ -1370,6 +1461,7 @@ impl App {
                 last_present: None,
                 dirty: false,
                 media_origin: None,
+                video_retry: None,
                 window,
             };
             self.slots.insert(monitor.device_name.clone(), slot);
@@ -1419,6 +1511,7 @@ impl App {
             last_present: None,
             dirty: true,
             media_origin: None,
+            video_retry: None,
             window,
         };
         let on_battery = self.telemetry.snapshot().on_battery;
@@ -1516,7 +1609,7 @@ impl App {
         if self.slots.is_empty() && self.webs.is_empty() {
             forget_active();
             // Nothing is showing any more. Put the Windows desktop
-            // picture that was there before Lumora back.
+            // picture that was there before Furis back.
             restore_original_wallpaper();
         }
         Ok(ResponseBody::Ack)
@@ -1742,8 +1835,24 @@ fn resume_media(asset: &mut Asset) {
     }
 }
 
-fn needs_frame(dirty: bool, state: RunState) -> bool {
-    dirty && state == RunState::Playing
+/// A dirty slot only needs a frame when the daemon can actually paint it.
+///
+/// Video slots have no swapchain (`surface` is `None`): mpv paints into the
+/// window itself, so a video left dirty by a resume or desktop reattach must
+/// not keep the loop awake.
+fn needs_frame(dirty: bool, state: RunState, has_surface: bool) -> bool {
+    dirty && state == RunState::Playing && has_surface
+}
+
+/// Whether a scene/GIF slot keeps the daemon frame loop running.
+fn animates(
+    animated_asset: bool,
+    state: RunState,
+    battery_static: bool,
+    on_battery: bool,
+    dirty: bool,
+) -> bool {
+    state == RunState::Playing && animated_asset && !(on_battery && battery_static && !dirty)
 }
 
 fn present(
@@ -1755,8 +1864,10 @@ fn present(
     if slot.state != RunState::Playing {
         return;
     }
-    // mpv video paints into the window itself and paces its own frames.
+    // mpv video paints into the window itself and paces its own frames. It
+    // has no swapchain, so clear any dirty flag set by resume/reattach.
     let Some(surface) = slot.surface.as_mut() else {
+        slot.dirty = false;
         return;
     };
     if on_battery && slot.config.battery_static && !slot.dirty {
@@ -2129,13 +2240,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_dirty_slot_is_urgent_only_while_it_plays() {
-        assert!(needs_frame(true, RunState::Playing));
+    fn a_dirty_slot_is_urgent_only_while_it_plays_and_can_present() {
+        assert!(needs_frame(true, RunState::Playing, true));
         // A paused or failed slot keeps `dirty`, because `present` returns
         // before it clears the flag. That must not wake the loop.
-        assert!(!needs_frame(true, RunState::Paused));
-        assert!(!needs_frame(true, RunState::Failed));
-        assert!(!needs_frame(false, RunState::Playing));
+        assert!(!needs_frame(true, RunState::Paused, true));
+        assert!(!needs_frame(true, RunState::Failed, true));
+        assert!(!needs_frame(false, RunState::Playing, true));
+        // A video slot has no surface; mpv paces its own frames.
+        assert!(!needs_frame(true, RunState::Playing, false));
+    }
+
+    #[test]
+    fn a_battery_static_scene_stops_the_frame_loop_after_its_first_frame() {
+        // First frame (dirty) must still be painted.
+        assert!(animates(true, RunState::Playing, true, true, true));
+        // Once painted, battery_static turns animation off.
+        assert!(!animates(true, RunState::Playing, true, true, false));
+        // On AC power it keeps animating.
+        assert!(animates(true, RunState::Playing, true, false, false));
+        // A scene without battery_static animates normally.
+        assert!(animates(true, RunState::Playing, false, true, false));
+        assert!(!animates(false, RunState::Playing, false, true, true));
+    }
+
+    #[test]
+    fn mpv_restart_backoff_grows_and_is_capped() {
+        assert_eq!(video_restart_delay(1), Duration::from_secs(2));
+        assert_eq!(video_restart_delay(2), Duration::from_secs(4));
+        assert_eq!(video_restart_delay(3), Duration::from_secs(8));
+        // Never beyond the cap, however many attempts were made.
+        assert_eq!(video_restart_delay(5), VIDEO_RESTART_MAX_DELAY);
+        assert_eq!(video_restart_delay(u32::MAX), VIDEO_RESTART_MAX_DELAY);
     }
 }
 
@@ -2182,7 +2318,7 @@ fn forget_active() {
 
 // The Windows desktop picture that was in place before the first apply.
 // WorkerW covers it while a wallpaper plays. Stop and uninstall put it
-// back, so the desktop never ends up blank after Lumora leaves.
+// back, so the desktop never ends up blank after Furis leaves.
 fn original_wallpaper_path() -> PathBuf {
     iris_core::state_dir().join("original-wallpaper.txt")
 }

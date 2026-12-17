@@ -8,7 +8,7 @@
   var links = document.getElementById("codec-links");
   // Playback settings the daemon injects before this script runs
   // (scale, loop, mute, rate). Defaults match a plain looping wallpaper.
-  var cfg = window.__lumoraVideo || {};
+  var cfg = window.__furisVideo || {};
   if (cfg.scale === "fit") v.style.objectFit = "contain";
   else if (cfg.scale === "stretch") v.style.objectFit = "fill";
   else if (cfg.scale === "center") v.style.objectFit = "none";

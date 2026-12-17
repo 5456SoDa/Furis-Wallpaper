@@ -15,7 +15,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -125,7 +125,9 @@ fn mpv_args(options: &PlaybackOptions, parent_wid: isize, pipe: &str) -> Vec<Str
         "--no-sub",
         "--sub-auto=no",
         "--keep-open=yes",
-        "--msg-level=all=info",
+        // Info-level logging writes a line for every playback event; the
+        // reader thread only needs warnings/errors for diagnostics.
+        "--msg-level=all=warn",
     ]
     .iter()
     .map(|flag| (*flag).to_owned())
@@ -224,29 +226,33 @@ impl Drop for KillOnClose {
 }
 
 struct Inner {
-    /// Command connection to mpv's JSON IPC pipe. The event connection is a
-    /// second pipe client, so a blocking read never stalls a command: two
-    /// operations on one synchronous pipe handle serialize each other.
-    pipe: Mutex<Option<File>>,
+    /// Bounded IPC commands, drained by a dedicated writer thread. Sending
+    /// never waits on a blocked pipe write, so a hung mpv cannot stall the
+    /// daemon tick or the tray.
+    pipe: Mutex<Option<mpsc::Sender<String>>>,
     child: Mutex<Option<Child>>,
     ready: Arc<AtomicBool>,
+    /// Set when the writer thread hits an IPC error. Kept as an `Arc` so the
+    /// writer captures only the flag, not the whole `Inner` (which holds the
+    /// job handle and is not `Sync`).
+    ipc_failed: Arc<AtomicBool>,
     diag: Arc<Mutex<VecDeque<String>>>,
     _job: Option<KillOnClose>,
 }
 
 impl Inner {
     fn send_line(&self, line: &str) -> bool {
-        let Ok(mut guard) = self.pipe.lock() else {
+        if self.ipc_failed.load(Ordering::Acquire) {
             return false;
-        };
-        let Some(pipe) = guard.as_mut() else {
-            return false;
-        };
-        let ok = pipe.write_all(line.as_bytes()).is_ok() && pipe.write_all(b"\n").is_ok();
-        if ok {
-            let _ = pipe.flush();
         }
-        ok
+        let Ok(guard) = self.pipe.lock() else {
+            return false;
+        };
+        let Some(tx) = guard.as_ref() else {
+            return false;
+        };
+        // The channel is unbounded; only the writer thread ever blocks.
+        tx.send(line.to_owned()).is_ok()
     }
 
     fn exited(&self) -> bool {
@@ -280,6 +286,8 @@ impl Inner {
 impl Drop for Inner {
     fn drop(&mut self) {
         let _ = self.send_line(r#"{"command":["quit"]}"#);
+        // Close the queue after the quit command so the writer drains it and
+        // exits. A blocked writer is released when the child is killed below.
         if let Ok(mut guard) = self.pipe.lock() {
             *guard = None;
         }
@@ -392,6 +400,7 @@ impl VideoPlayer {
             pipe: Mutex::new(None),
             child: Mutex::new(Some(child)),
             ready: Arc::new(AtomicBool::new(false)),
+            ipc_failed: Arc::new(AtomicBool::new(false)),
             diag,
             _job: job,
         });
@@ -436,8 +445,24 @@ impl VideoPlayer {
             .and_then(|()| rx.flush())
             .map_err(|err| Error::decode(path, format!("mpv pipe: {err}")))?;
         let tx = connect(false)?;
+        let (command_tx, command_rx) = mpsc::channel::<String>();
+        let ipc_failed = Arc::clone(&inner.ipc_failed);
+        thread::Builder::new()
+            .name("iris-mpv-writer".to_owned())
+            .spawn(move || {
+                let mut pipe = tx;
+                for line in command_rx {
+                    let mut bytes = line.into_bytes();
+                    bytes.push(b'\n');
+                    if pipe.write_all(&bytes).and_then(|()| pipe.flush()).is_err() {
+                        ipc_failed.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+            })
+            .map_err(|err| Error::decode(path, format!("mpv writer thread: {err}")))?;
         if let Ok(mut guard) = inner.pipe.lock() {
-            *guard = Some(tx);
+            *guard = Some(command_tx);
         }
         let ready = Arc::clone(&inner.ready);
         let _ = thread::Builder::new()
@@ -475,6 +500,11 @@ impl VideoPlayer {
                 OPEN_WAIT.as_secs()
             ),
         ))
+    }
+
+    /// The mpv child is still running and its command pipe is healthy.
+    pub fn is_alive(&self) -> bool {
+        !self.inner.exited() && !self.inner.ipc_failed.load(Ordering::Acquire)
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -554,6 +584,16 @@ mod tests {
         assert!(args.iter().any(|a| a == "--volume=50"), "{args:?}");
         assert!(!args.iter().any(|a| a == "--mute=yes"), "{args:?}");
         assert!(!args.iter().any(|a| a == "--no-audio"), "{args:?}");
+    }
+
+    #[test]
+    fn args_do_not_log_every_info_line() {
+        let args = mpv_args(&PlaybackOptions::default(), 1, r"\\.\pipe\x");
+        assert!(args.iter().any(|a| a == "--msg-level=all=warn"), "{args:?}");
+        assert!(
+            !args.iter().any(|a| a == "--msg-level=all=info"),
+            "{args:?}"
+        );
     }
 
     #[test]
