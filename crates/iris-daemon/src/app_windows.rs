@@ -774,9 +774,8 @@ impl App {
         if wanted && self.audio.is_none() {
             let engine = AudioEngine::shared();
             engine.set_active(true);
-            self.audio = Some(Loopback::start(move |samples, rate| {
-                engine.push_loopback(samples, rate)
-            }));
+            self.audio =
+                Some(Loopback::start(move |samples, rate| engine.push_loopback(samples, rate)));
         } else if !wanted && self.audio.is_some() {
             self.audio = None;
             iris_scene::set_audio_active(false);

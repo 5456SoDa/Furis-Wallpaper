@@ -555,13 +555,13 @@ fn probe_duration_cached(path: &Path, mtime_secs: u64, allow_probe: bool) -> Opt
 fn probe_duration_secs(path: &Path) -> Option<u64> {
     let mut cmd = std::process::Command::new("ffprobe");
     cmd.args([
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-    ])
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
     .arg(path)
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::null());
