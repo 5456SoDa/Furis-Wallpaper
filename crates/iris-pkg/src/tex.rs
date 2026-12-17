@@ -594,8 +594,11 @@ fn parse_container(cursor: &mut Cursor<'_>) -> Result<ImageContainer, Error> {
         }
     };
     let mut images = Vec::with_capacity(usize::try_from(image_count).unwrap_or(0));
+    // Shared across every image and mip so overlapping or LZ4-expanded
+    // payloads cannot exceed a bounded total.
+    let mut decoded_total: u64 = 0;
     for _ in 0..image_count {
-        images.push(parse_image(cursor, mip_layout)?);
+        images.push(parse_image(cursor, mip_layout, &mut decoded_total)?);
     }
     Ok(ImageContainer {
         magic,
@@ -606,7 +609,11 @@ fn parse_container(cursor: &mut Cursor<'_>) -> Result<ImageContainer, Error> {
     })
 }
 
-fn parse_image(cursor: &mut Cursor<'_>, layout: MipLayout) -> Result<Image, Error> {
+fn parse_image(
+    cursor: &mut Cursor<'_>,
+    layout: MipLayout,
+    decoded_total: &mut u64,
+) -> Result<Image, Error> {
     let mip_count = cursor.u32("tex mip count")?;
     if mip_count > limits::MAX_MIPMAP_COUNT {
         return Err(Error::Limit {
@@ -617,12 +624,16 @@ fn parse_image(cursor: &mut Cursor<'_>, layout: MipLayout) -> Result<Image, Erro
     }
     let mut mipmaps = Vec::with_capacity(usize::try_from(mip_count).unwrap_or(0));
     for _ in 0..mip_count {
-        mipmaps.push(parse_mip(cursor, layout)?);
+        mipmaps.push(parse_mip(cursor, layout, decoded_total)?);
     }
     Ok(Image { mipmaps })
 }
 
-fn parse_mip(cursor: &mut Cursor<'_>, layout: MipLayout) -> Result<Mipmap, Error> {
+fn parse_mip(
+    cursor: &mut Cursor<'_>,
+    layout: MipLayout,
+    decoded_total: &mut u64,
+) -> Result<Mipmap, Error> {
     let editor = if layout == MipLayout::V4 {
         Some(EditorMeta {
             a: cursor.i32("tex v4 a")?,
@@ -677,6 +688,16 @@ fn parse_mip(cursor: &mut Cursor<'_>, layout: MipLayout) -> Result<Mipmap, Error
     } else {
         raw
     };
+    *decoded_total = decoded_total
+        .checked_add(bytes.len() as u64)
+        .ok_or(Error::Invariant("tex decoded total"))?;
+    if *decoded_total > limits::MAX_TEXTURE_BYTES {
+        return Err(Error::Limit {
+            context: "tex decoded total",
+            value: *decoded_total,
+            limit: limits::MAX_TEXTURE_BYTES,
+        });
+    }
     Ok(Mipmap {
         width,
         height,

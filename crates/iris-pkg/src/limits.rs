@@ -23,3 +23,9 @@ pub(crate) const MAX_FRAME_COUNT: u32 = 10_000;
 
 /// Largest `.pkg` archive we will read into memory (1 GiB).
 pub(crate) const MAX_PACKAGE_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Most bytes one `.tex` container may decode to across all images and mips.
+///
+/// The per-mip cap alone does not bound a file: 100 images x 32 mips x 256 MiB
+/// of LZ4 expansion would be tens of GiB.
+pub(crate) const MAX_TEXTURE_BYTES: u64 = 1024 * 1024 * 1024;

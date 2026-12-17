@@ -235,7 +235,17 @@ fn try_scene_file(root: &Path, raw: &str) -> Result<Option<DecodedTexture>, Erro
     let Some(relative) = safe_relative(raw) else {
         return Ok(None);
     };
-    let path = root.join(&relative);
+    // Canonicalize both sides so a symlinked subdirectory cannot read a file
+    // outside the scene root.
+    let Ok(root) = root.canonicalize() else {
+        return Ok(None);
+    };
+    let Ok(path) = root.join(&relative).canonicalize() else {
+        return Ok(None);
+    };
+    if !path.starts_with(&root) {
+        return Ok(None);
+    }
     let Some(bytes) = read_regular(&path)? else {
         return Ok(None);
     };

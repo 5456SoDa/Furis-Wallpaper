@@ -120,6 +120,9 @@ impl Package {
         let data_offset =
             u64::try_from(cursor.position()).map_err(|_| Error::Invariant("data offset"))?;
         let mut entries = Vec::with_capacity(pending.len());
+        // Entries may overlap, so the file size alone does not bound how
+        // much is copied. Keep the total at the archive cap.
+        let mut copied: u64 = 0;
         for entry in pending {
             let start = data_offset
                 .checked_add(u64::from(entry.offset))
@@ -134,6 +137,16 @@ impl Package {
                     start,
                     length: u64::from(entry.length),
                     file_len,
+                });
+            }
+            copied = copied
+                .checked_add(u64::from(entry.length))
+                .ok_or(Error::Invariant("entry total"))?;
+            if copied > limits::MAX_PACKAGE_BYTES {
+                return Err(Error::Limit {
+                    context: "pkg entry total",
+                    value: copied,
+                    limit: limits::MAX_PACKAGE_BYTES,
                 });
             }
             let start_usize =

@@ -113,7 +113,9 @@ fn current_user_sid_from_token(token: HANDLE) -> Option<String> {
             &mut needed,
         )
         .ok()?;
-        let user = &*(buffer.as_ptr() as *const TOKEN_USER);
+        // The buffer is byte-aligned, so read the struct unaligned instead of
+        // assuming the allocator happened to align it for TOKEN_USER.
+        let user = std::ptr::read_unaligned(buffer.as_ptr() as *const TOKEN_USER);
         let sid = user.User.Sid;
         if sid.0.is_null() {
             return None;
