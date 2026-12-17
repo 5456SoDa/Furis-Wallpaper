@@ -44,10 +44,7 @@ impl NamedPipeListener {
         let outcome = match self.server.as_ref() {
             Some(server) => server.connect().await,
             None => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    "named pipe listener is closed",
-                ))
+                                return Err(std::io::Error::other("named pipe listener is closed")) 
             }
         };
         if let Err(err) = outcome {
@@ -57,7 +54,7 @@ impl NamedPipeListener {
             return Err(err);
         }
         let connected = self.server.take().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::Other, "named pipe listener is closed")
+            std::io::Error::other("named pipe listener is closed")
         })?;
         self.server = open_server(&self.name, false).ok();
         Ok(connected)

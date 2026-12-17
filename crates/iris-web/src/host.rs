@@ -661,7 +661,7 @@ fn profile_dir() -> Result<PathBuf, String> {
             state ^= state >> 12;
             state ^= state << 25;
             state ^= state >> 27;
-            let value = state.wrapping_mul(0x2545_f491_4f6c_dd1d2545_f491);
+            let value = state.wrapping_mul(0x2545_f491_4f6c_dd1d_2545_f491);
             suffix.push_str(&format!("{value:016x}"));
         }
         let dir = std::env::temp_dir().join(format!("iris-webview-{suffix}"));

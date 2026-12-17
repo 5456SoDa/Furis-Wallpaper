@@ -275,10 +275,7 @@ impl WallpaperSurface {
             self.plane_u = make_texture(&self.device, 1, 1, wgpu::TextureFormat::R8Unorm, "iris-u");
             self.plane_v = make_texture(&self.device, 1, 1, wgpu::TextureFormat::R8Unorm, "iris-v");
             self.rebuild_bind();
-            self.picture = PictureSize::Rgba {
-                width: width,
-                height: height,
-            };
+            self.picture = PictureSize::Rgba { width, height };
         }
         self.color_mode = MODE_RGBA;
         write_plane(&self.queue, &self.plane_y, width, height, stride, &bytes);
@@ -310,6 +307,7 @@ impl WallpaperSurface {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn stage_yuv(
         &mut self,
         y: &YuvPlane<'_>,
@@ -495,17 +493,10 @@ fn choose_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat>
         wgpu::TextureFormat::Bgra8Unorm,
         wgpu::TextureFormat::Rgba8Unorm,
     ];
-    for format in PREFERRED {
-        if formats.contains(&format) {
-            return Some(format);
-        }
-    }
-    for format in FALLBACK {
-        if formats.contains(&format) {
-            return Some(format);
-        }
-    }
-    None
+    PREFERRED
+        .into_iter()
+        .chain(FALLBACK)
+        .find(|format| formats.contains(format))
 }
 
 fn choose_alpha(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {

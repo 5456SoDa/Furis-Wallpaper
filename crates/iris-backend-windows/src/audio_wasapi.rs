@@ -20,6 +20,8 @@ pub struct Loopback {
     thread: Option<JoinHandle<()>>,
 }
 
+type SampleCallback = Arc<dyn Fn(&[f32], u32) + Send + Sync>;
+
 impl Loopback {
     /// Start loopback and call `on_samples` with mono frames.
     ///
@@ -29,7 +31,7 @@ impl Loopback {
     pub fn start(on_samples: impl Fn(&[f32], u32) + Send + Sync + 'static) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        let on_samples: Arc<dyn Fn(&[f32], u32) + Send + Sync> = Arc::new(on_samples);
+        let on_samples: SampleCallback = Arc::new(on_samples);
         let thread = thread::Builder::new()
             .name("iris-wasapi".to_owned())
             .spawn(move || {
@@ -63,7 +65,7 @@ struct Layout {
 #[allow(unsafe_code)]
 fn capture_loop(
     stop: &AtomicBool,
-    on_samples: &Arc<dyn Fn(&[f32], u32) + Send + Sync>,
+    on_samples: &SampleCallback,
 ) -> Result<(), Error> {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
@@ -103,7 +105,7 @@ fn capture_loop(
 #[allow(unsafe_code)]
 fn capture_after_init(
     stop: &AtomicBool,
-    on_samples: &Arc<dyn Fn(&[f32], u32) + Send + Sync>,
+    on_samples: &SampleCallback,
 ) -> Result<(), Error> {
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,

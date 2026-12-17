@@ -267,10 +267,7 @@ fn split_http(rest: &str) -> (Option<String>, &str) {
 }
 
 fn safe_file(raw: &str) -> Option<String> {
-    match request_relative(&format!("iris://wallpaper/{raw}")) {
-        Ok(relative) => Some(relative),
-        Err(_) => None,
-    }
+    request_relative(&format!("iris://wallpaper/{raw}")).ok()
 }
 
 fn has_drive_prefix(path: &str) -> bool {

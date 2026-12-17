@@ -57,7 +57,7 @@ pub struct Placement {
 
 impl Uniforms {
     /// Pack the block in little-endian order.
-    pub fn to_bytes(&self) -> Result<[u8; UNIFORM_SIZE], Error> {
+    pub fn to_bytes(self) -> Result<[u8; UNIFORM_SIZE], Error> {
         let mut bytes = [0u8; UNIFORM_SIZE];
         put_f32(&mut bytes, std::mem::offset_of!(Uniforms, time), self.time)?;
         put_f32(

@@ -304,9 +304,9 @@ fn bands_with_fft(
     let mut raw_64 = [0.0f32; 64];
     let mut count_64 = [0u32; 64];
     let bins = n / 2;
-    for bin in 1..bins {
+    for (bin, value) in buffer.iter().enumerate().take(bins).skip(1) {
         let freq = bin as f32 * sample_rate as f32 / n as f32;
-        let magnitude = buffer[bin].norm();
+        let magnitude = value.norm();
         if let Some(index) = band_index(freq, 16) {
             raw_16[index] += magnitude;
             count_16[index] += 1;
