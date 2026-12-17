@@ -111,6 +111,15 @@ fn mpv_args(options: &PlaybackOptions, parent_wid: isize, pipe: &str) -> Vec<Str
         "--vo=gpu-next",
         "--gpu-api=d3d11",
         "--hwdec=auto-safe",
+        // Wallpaper defaults: the full libplacebo pipeline and the decoder's
+        // default frame pools cost about 25% more memory and twice the GPU
+        // 3D time on a 4K clip with no visible difference on the desktop.
+        // Zero extra decode frames and four decoder threads keep the
+        // hardware surface pool and the software fallback lean; dumb mode
+        // drops the f16 scaling pipeline for bilinear output.
+        "--hwdec-extra-frames=0",
+        "--vd-lavc-threads=4",
+        "--gpu-dumb-mode=yes",
         "--force-window=yes",
         "--no-border",
         "--no-window-dragging",
@@ -162,6 +171,22 @@ fn unique_pipe_name() -> String {
     format!(r"\\.\pipe\furis-mpv-{}-{seq}", std::process::id())
 }
 
+/// Parse one `get_property` reply line from mpv's JSON IPC. Returns `None`
+/// for lines that are not request replies, `Some(value)` for a reply
+/// (`value` is `None` when the property is unavailable or the call failed).
+fn parse_reply_position(line: &str) -> Option<Option<f64>> {
+    if !line.contains("\"request_id\"") {
+        return None;
+    }
+    if !line.contains("\"error\":\"success\"") {
+        return Some(None);
+    }
+    let start = line.find("\"data\":")? + 7;
+    let rest = &line[start..];
+    let end = rest.find([',', '}']).unwrap_or(rest.len());
+    Some(rest[..end].trim().parse::<f64>().ok())
+}
+
 /// JSON IPC commands that apply a fit mode.
 fn fit_commands(fit: FitMode) -> [[&'static str; 2]; 3] {
     let (keep_aspect, panscan, unscaled) = match fit {
@@ -182,8 +207,9 @@ fn fit_commands(fit: FitMode) -> [[&'static str; 2]; 3] {
 struct KillOnClose(HANDLE);
 
 // SAFETY: a job handle is a kernel object handle; it can be released from any
-// thread that holds it.
+// thread that holds it, and shared references only pass the handle value on.
 unsafe impl Send for KillOnClose {}
+unsafe impl Sync for KillOnClose {}
 
 impl KillOnClose {
     fn new() -> Option<Self> {
@@ -211,7 +237,7 @@ impl KillOnClose {
         use std::os::windows::io::AsRawHandle;
         // SAFETY: the child is alive and its process handle is valid for the
         // duration of the call.
-        let handle = HANDLE(child.as_raw_handle() as *mut core::ffi::c_void);
+        let handle = HANDLE(child.as_raw_handle());
         unsafe { AssignProcessToJobObject(self.0, handle) }.is_ok()
     }
 }
@@ -229,7 +255,7 @@ struct Inner {
     /// Bounded IPC commands, drained by a dedicated writer thread. Sending
     /// never waits on a blocked pipe write, so a hung mpv cannot stall the
     /// daemon tick or the tray.
-    pipe: Mutex<Option<mpsc::Sender<String>>>,
+    pipe: Mutex<Option<mpsc::SyncSender<String>>>,
     child: Mutex<Option<Child>>,
     ready: Arc<AtomicBool>,
     /// Set when the writer thread hits an IPC error. Kept as an `Arc` so the
@@ -237,10 +263,21 @@ struct Inner {
     /// job handle and is not `Sync`).
     ipc_failed: Arc<AtomicBool>,
     diag: Arc<Mutex<VecDeque<String>>>,
+    /// mpv process id while it runs, so telemetry can count its CPU and RAM.
+    pid: u32,
+    /// Write side of the event pipe. Requests sent here get their reply
+    /// (with a request_id) on the reader thread; the writer pipe never reads.
+    query: Mutex<Option<File>>,
+    /// One-shot `time-pos` reply slot, filled by the IPC reader thread.
+    pending_position: Arc<Mutex<Option<mpsc::SyncSender<Option<f64>>>>>,
     _job: Option<KillOnClose>,
 }
 
 impl Inner {
+    fn untrack(&self) {
+        iris_telemetry::untrack_child(self.pid);
+    }
+
     fn send_line(&self, line: &str) -> bool {
         if self.ipc_failed.load(Ordering::Acquire) {
             return false;
@@ -251,8 +288,9 @@ impl Inner {
         let Some(tx) = guard.as_ref() else {
             return false;
         };
-        // The channel is unbounded; only the writer thread ever blocks.
-        tx.send(line.to_owned()).is_ok()
+        // Bounded queue: when mpv is stuck, drop the command instead of
+        // growing a backlog the writer can never drain.
+        tx.try_send(line.to_owned()).is_ok()
     }
 
     fn exited(&self) -> bool {
@@ -260,7 +298,14 @@ impl Inner {
             return true;
         };
         match guard.as_mut() {
-            Some(child) => matches!(child.try_wait(), Ok(Some(_)) | Err(_)),
+            Some(child) => match child.try_wait() {
+                Ok(Some(_)) | Err(_) => {
+                    drop(guard);
+                    self.untrack();
+                    true
+                }
+                Ok(None) => false,
+            },
             None => true,
         }
     }
@@ -309,6 +354,7 @@ impl Drop for Inner {
                 }
             }
         }
+        self.untrack();
     }
 }
 
@@ -360,6 +406,8 @@ impl VideoPlayer {
         let mut child = command
             .spawn()
             .map_err(|err| Error::open(path, format!("start mpv: {err}")))?;
+        let child_pid = child.id();
+        iris_telemetry::track_child(child_pid);
         let job = KillOnClose::new();
         if let Some(job) = &job {
             if !job.attach(&child) {
@@ -396,12 +444,17 @@ impl VideoPlayer {
                 });
         }
 
+        let pending_position: Arc<Mutex<Option<mpsc::SyncSender<Option<f64>>>>> =
+            Arc::new(Mutex::new(None));
         let inner = Arc::new(Inner {
             pipe: Mutex::new(None),
             child: Mutex::new(Some(child)),
             ready: Arc::new(AtomicBool::new(false)),
             ipc_failed: Arc::new(AtomicBool::new(false)),
             diag,
+            pid: child_pid,
+            query: Mutex::new(None),
+            pending_position: Arc::clone(&pending_position),
             _job: job,
         });
         let deadline = Instant::now() + OPEN_WAIT;
@@ -444,19 +497,41 @@ impl VideoPlayer {
             .and_then(|()| rx.write_all(b"\n"))
             .and_then(|()| rx.flush())
             .map_err(|err| Error::decode(path, format!("mpv pipe: {err}")))?;
-        let tx = connect(false)?;
-        let (command_tx, command_rx) = mpsc::channel::<String>();
+        let query_file = rx
+            .try_clone()
+            .map_err(|err| Error::decode(path, format!("mpv pipe: {err}")))?;
+        if let Ok(mut guard) = inner.query.lock() {
+            *guard = Some(query_file);
+        }
+        let tx = connect(true)?;
+        let (command_tx, command_rx) = mpsc::sync_channel::<String>(32);
         let ipc_failed = Arc::clone(&inner.ipc_failed);
         thread::Builder::new()
             .name("iris-mpv-writer".to_owned())
             .spawn(move || {
                 let mut pipe = tx;
+                let Ok(reply_pipe) = pipe.try_clone() else {
+                    ipc_failed.store(true, Ordering::Release);
+                    return;
+                };
+                let mut replies = BufReader::new(reply_pipe);
                 for line in command_rx {
                     let mut bytes = line.into_bytes();
                     bytes.push(b'\n');
                     if pipe.write_all(&bytes).and_then(|()| pipe.flush()).is_err() {
                         ipc_failed.store(true, Ordering::Release);
                         break;
+                    }
+                    // mpv answers every command with one JSON line. Drain it,
+                    // or the unread replies fill the pipe buffer and mpv
+                    // stops reading commands after a long session.
+                    let mut reply = String::new();
+                    match replies.read_line(&mut reply) {
+                        Ok(0) | Err(_) => {
+                            ipc_failed.store(true, Ordering::Release);
+                            break;
+                        }
+                        Ok(_) => {}
                     }
                 }
             })
@@ -475,6 +550,13 @@ impl VideoPlayer {
                         && line.contains("\"data\":true")
                     {
                         ready.store(true, Ordering::Release);
+                    }
+                    if let Some(value) = parse_reply_position(&line) {
+                        if let Ok(mut slot) = pending_position.lock() {
+                            if let Some(tx) = slot.take() {
+                                let _ = tx.send(value);
+                            }
+                        }
                     }
                 }
             });
@@ -544,6 +626,57 @@ impl VideoPlayer {
             self.inner.send_line(&line);
         }
     }
+
+    /// Current playback position in seconds, or `None` when mpv does not
+    /// answer within a short deadline. Used before a paused slot drops its
+    /// player so the resume continues where it stopped.
+    pub fn position(&self) -> Option<f64> {
+        if !self.is_alive() {
+            return None;
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        {
+            let Ok(mut slot) = self.inner.pending_position.lock() else {
+                return None;
+            };
+            if slot.is_some() {
+                return None;
+            }
+            *slot = Some(tx);
+        }
+        let line = r#"{"command":["get_property","time-pos"],"request_id":1}"#;
+        let sent = {
+            let Ok(mut guard) = self.inner.query.lock() else {
+                return None;
+            };
+            match guard.as_mut() {
+                Some(file) => file
+                    .write_all(line.as_bytes())
+                    .and_then(|()| file.write_all(b"\n"))
+                    .and_then(|()| file.flush())
+                    .is_ok(),
+                None => false,
+            }
+        };
+        let value = if sent {
+            rx.recv_timeout(Duration::from_millis(400)).ok().flatten()
+        } else {
+            None
+        };
+        if let Ok(mut slot) = self.inner.pending_position.lock() {
+            *slot = None;
+        }
+        value.filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+    }
+
+    /// Jump to `seconds` from the start of the file.
+    pub fn seek(&self, seconds: f64) {
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return;
+        }
+        let line = format!(r#"{{"command":["seek",{seconds:.3},"absolute"]}}"#);
+        self.inner.send_line(&line);
+    }
 }
 
 #[cfg(test)]
@@ -557,6 +690,14 @@ mod tests {
         assert!(args.iter().any(|a| a == "--hwdec=auto-safe"), "{args:?}");
         assert!(args.iter().any(|a| a == "--vo=gpu-next"), "{args:?}");
         assert!(args.iter().any(|a| a == "--gpu-api=d3d11"), "{args:?}");
+        // Wallpaper memory defaults: no extra hw surfaces, four decode
+        // threads, and the lean GPU pipeline.
+        assert!(
+            args.iter().any(|a| a == "--hwdec-extra-frames=0"),
+            "{args:?}"
+        );
+        assert!(args.iter().any(|a| a == "--vd-lavc-threads=4"), "{args:?}");
+        assert!(args.iter().any(|a| a == "--gpu-dumb-mode=yes"), "{args:?}");
         assert!(args.iter().any(|a| a == "--no-config"), "{args:?}");
         assert!(args.iter().any(|a| a == "--loop-file=inf"), "{args:?}");
         assert!(
@@ -620,5 +761,29 @@ mod tests {
         let b = unique_pipe_name();
         assert!(a.starts_with(r"\\.\pipe\furis-mpv-"), "{a}");
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn position_replies_parse_and_other_lines_are_ignored() {
+        assert_eq!(
+            parse_reply_position(r#"{"data":12.5,"request_id":1,"error":"success"}"#),
+            Some(Some(12.5))
+        );
+        assert_eq!(
+            parse_reply_position(r#"{"data":null,"request_id":1,"error":"success"}"#),
+            Some(None)
+        );
+        assert_eq!(
+            parse_reply_position(r#"{"request_id":1,"error":"property unavailable"}"#),
+            Some(None)
+        );
+        // Events and plain command replies carry no request_id.
+        assert_eq!(
+            parse_reply_position(
+                r#"{"event":"property-change","id":1,"name":"vo-configured","data":true}"#
+            ),
+            None
+        );
+        assert_eq!(parse_reply_position(r#"{"error":"success"}"#), None);
     }
 }

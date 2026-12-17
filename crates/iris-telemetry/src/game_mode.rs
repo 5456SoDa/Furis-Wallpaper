@@ -119,7 +119,7 @@ pub fn sway_tree_is_fullscreen(value: &Value) -> bool {
 pub(crate) fn probe_fullscreen() -> bool {
     #[cfg(windows)]
     {
-        return probe_windows();
+        probe_windows()
     }
     #[cfg(not(windows))]
     {
@@ -141,7 +141,7 @@ pub(crate) fn probe_fullscreen() -> bool {
 pub fn probe_covered(outputs: &[PixelRect]) -> Vec<bool> {
     #[cfg(windows)]
     {
-        return probe_windows_covered(outputs);
+        probe_windows_covered(outputs)
     }
     #[cfg(not(windows))]
     {
@@ -402,7 +402,7 @@ mod tests {
             height: 1000,
         };
         let ratio = coverage_ratio(window, output());
-        assert!(ratio < 0.97 && ratio >= 0.90, "{ratio}");
+        assert!((0.90..0.97).contains(&ratio), "{ratio}");
         assert!(covers_output(window, output(), true));
         assert!(!covers_output(window, output(), false));
     }

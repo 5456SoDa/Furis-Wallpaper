@@ -172,6 +172,11 @@ impl WebWallpaperInstance {
         if !self.live() {
             return;
         }
+        // Called from the daemon tick: an idle pointer must not evaluate a
+        // script 60 times a second.
+        if self.pointer == Some([x, y]) && self.last_buttons == Some(buttons) {
+            return;
+        }
         let prev = self.last_buttons;
         if let Some(script) = bridge::pointer_script_buttons(x, y, buttons) {
             self.eval(&script);

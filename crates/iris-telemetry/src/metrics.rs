@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -223,11 +223,11 @@ fn sample_loop(
     );
     system.refresh_cpu_usage();
     system.refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
-    // Only this process is read (engine_cpu and engine_ram_used). Scanning
-    // every process each second was pure waste.
-    let own = [sysinfo::Pid::from(std::process::id() as usize)];
+    // Only the engine's own processes are read: the daemon and its tracked
+    // children (mpv). Scanning every process each second was pure waste.
+    let pids = engine_pids();
     system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&own),
+        ProcessesToUpdate::Some(&pids),
         true,
         ProcessRefreshKind::new().with_cpu().with_memory(),
     );
@@ -246,8 +246,9 @@ fn sample_loop(
         last = now;
         system.refresh_cpu_usage();
         system.refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
+        let pids = engine_pids();
         system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&own),
+            ProcessesToUpdate::Some(&pids),
             true,
             ProcessRefreshKind::new().with_cpu().with_memory(),
         );
@@ -310,15 +311,60 @@ fn collect(
     }
 }
 
-fn collect_engine(system: &System) -> (f32, u64) {
-    let pid = sysinfo::Pid::from(std::process::id() as usize);
-    match system.process(pid) {
-        Some(proc) => (
-            engine_share(proc.cpu_usage(), system.cpus().len()),
-            proc.memory(),
-        ),
-        None => (0.0, 0),
+/// Child processes that belong to the engine, such as the embedded mpv for a
+/// video wallpaper. Their CPU and memory count as the engine's own: the work
+/// moved out of the daemon process into these children, and the UI would
+/// otherwise report an idle engine while mpv decodes and renders.
+static ENGINE_CHILDREN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Start counting `pid` as part of the engine.
+pub fn track_child(pid: u32) {
+    if pid == 0 {
+        return;
     }
+    if let Ok(mut list) = ENGINE_CHILDREN.lock() {
+        if !list.contains(&pid) {
+            list.push(pid);
+        }
+    }
+}
+
+/// Stop counting `pid` (its process ended or the player was dropped).
+pub fn untrack_child(pid: u32) {
+    if let Ok(mut list) = ENGINE_CHILDREN.lock() {
+        list.retain(|value| *value != pid);
+    }
+}
+
+fn engine_pids() -> Vec<sysinfo::Pid> {
+    let mut pids = vec![sysinfo::Pid::from(std::process::id() as usize)];
+    if let Ok(list) = ENGINE_CHILDREN.lock() {
+        for pid in list.iter() {
+            pids.push(sysinfo::Pid::from(*pid as usize));
+        }
+    }
+    pids
+}
+
+fn collect_engine(system: &System) -> (f32, u64) {
+    let own = sysinfo::Pid::from(std::process::id() as usize);
+    let mut found_self = false;
+    let mut cpu_percent = 0.0f32;
+    let mut ram = 0u64;
+    for pid in engine_pids() {
+        let Some(proc) = system.process(pid) else {
+            continue;
+        };
+        if pid == own {
+            found_self = true;
+        }
+        cpu_percent += proc.cpu_usage();
+        ram = ram.saturating_add(proc.memory());
+    }
+    if !found_self {
+        return (0.0, 0);
+    }
+    (engine_share(cpu_percent, system.cpus().len()), ram)
 }
 
 /// Share of the whole machine, `0.0..=1.0`.
@@ -355,7 +401,7 @@ pub fn unit_interval(value: f32) -> f32 {
 fn read_power() -> PowerState {
     #[cfg(windows)]
     {
-        return read_power_windows();
+        read_power_windows()
     }
     #[cfg(not(windows))]
     {
@@ -424,6 +470,22 @@ fn read_power_windows() -> PowerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracked_children_join_the_engine_process_list_once() {
+        untrack_child(4242);
+        let before = engine_pids().len();
+        track_child(0);
+        assert_eq!(engine_pids().len(), before, "pid 0 is ignored");
+        track_child(4242);
+        track_child(4242);
+        let pids = engine_pids();
+        assert_eq!(pids.len(), before + 1);
+        assert!(pids.contains(&sysinfo::Pid::from(4242usize)));
+        assert!(pids.contains(&sysinfo::Pid::from(std::process::id() as usize)));
+        untrack_child(4242);
+        assert_eq!(engine_pids().len(), before);
+    }
 
     #[test]
     fn percents_and_non_finite_values_stay_in_range() {

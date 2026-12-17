@@ -92,6 +92,9 @@ pub struct SceneRuntime {
     sprite_key: Option<([f32; 2], [u32; 2])>,
     sprite_instances: Vec<ParticleInstance>,
     sprite_spans: Vec<StoredSpan>,
+    /// Reused per-frame instance buffer. Keeps its capacity instead of
+    /// allocating (and copying) a fresh vector 60 times a second.
+    frame_instances: Vec<ParticleInstance>,
 }
 
 #[derive(Clone)]
@@ -234,6 +237,7 @@ impl SceneRuntime {
             sprite_key: None,
             sprite_instances: Vec::new(),
             sprite_spans: Vec::new(),
+            frame_instances: Vec::new(),
         }
     }
 
@@ -262,7 +266,9 @@ impl SceneRuntime {
                 emitter.step(frame_dt, [world.w_axis.x, world.w_axis.y]);
             }
         }
-        let mut instances = self.sprite_instances.clone();
+        let mut instances = std::mem::take(&mut self.frame_instances);
+        instances.clear();
+        instances.extend_from_slice(&self.sprite_instances);
         let mut spans = self
             .sprite_spans
             .iter()
@@ -309,6 +315,7 @@ impl SceneRuntime {
         }
         let mut bytes = Vec::with_capacity(instances.len() * 96);
         push_bytes(&instances, &mut bytes);
+        self.frame_instances = instances;
         let _ = time;
         Tick {
             clear: self.package.clear,

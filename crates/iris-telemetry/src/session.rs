@@ -165,11 +165,18 @@ fn watch_screensaver_lock(probe: &SessionProbe, window: std::time::Duration) -> 
         "org.freedesktop.ScreenSaver",
     )?;
     let deadline = Instant::now() + window;
+    let mut seen = false;
     while Instant::now() < deadline {
         if let Some(active) = get_active(&gnome).or_else(|| get_active(&freedesktop)) {
             probe.set_locked(active);
+            seen = true;
         }
         std::thread::sleep(Duration::from_millis(500));
+    }
+    // A bus that never answered leaves the previous value stale; drop it so
+    // wallpapers are not paused forever by a dead fallback source.
+    if !seen {
+        probe.clear_locked();
     }
     Ok(())
 }

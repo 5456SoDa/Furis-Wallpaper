@@ -146,6 +146,11 @@ struct VideoAsset {
     // Path and options stay so each monitor opens its own mpv process.
     path: PathBuf,
     options: PlaybackOptions,
+    /// When the slot was paused, for the deep-sleep timer.
+    paused_at: Option<Instant>,
+    /// Where the picture stopped when deep sleep dropped mpv, so a resume
+    /// continues from the same moment.
+    resume_position: Option<f64>,
 }
 
 struct App {
@@ -193,6 +198,8 @@ struct PendingRestore {
 const RESTORE_INTERVAL: Duration = Duration::from_secs(1);
 const RESTORE_ATTEMPTS: u32 = 60;
 /// The lock probe opens the input desktop, so it runs once a second, not a frame.
+/// An auto-paused video drops its mpv process after this long.
+const DEEP_SLEEP_AFTER: Duration = Duration::from_secs(60);
 const LOCK_PROBE_INTERVAL: Duration = Duration::from_millis(1000);
 
 struct Pending {
@@ -331,7 +338,9 @@ async fn serve_async(
                     continue;
                 }
                 if shutdown {
-                    let _ = done_rx.await;
+                    // The reply is written by the client task; a client that
+                    // stopped reading must not keep the daemon alive forever.
+                    let _ = tokio::time::timeout(Duration::from_secs(3), done_rx).await;
                     break;
                 }
             }
@@ -521,6 +530,7 @@ impl App {
         self.playlist_step();
         self.restore_step();
         self.missing_slot_step();
+        self.deep_sleep_step();
         self.video_supervision_step();
         self.eco_qos_step();
         match pump_messages() {
@@ -601,22 +611,73 @@ impl App {
         }
     }
 
-    /// Restart an mpv child that died while its slot still owns the output.
+    /// Drop the mpv process of a slot that was auto-paused for a while.
     ///
-    /// mpv can crash on a broken file or a GPU reset. Without this the video
-    /// slot would stay black forever: nothing else notices the dead child.
-    fn video_supervision_step(&mut self) {
-        let now = Instant::now();
+    /// A paused mpv keeps its decoder, its hardware surface pool and about
+    /// 900 MB committed at 4K. When a fullscreen window or the lock screen
+    /// covers the output nobody sees the wallpaper, so after a minute the
+    /// process is dropped and the position is remembered for the resume. A
+    /// user pause keeps the frame on screen and is left alone.
+    fn deep_sleep_step(&mut self) {
         for slot in self.slots.values_mut() {
-            let Asset::Video(video) = &slot.asset else {
+            if slot.state != RunState::Paused || !slot.auto_paused {
+                continue;
+            }
+            let Asset::Video(video) = &mut slot.asset else {
                 continue;
             };
             let Some(player) = &video.player else {
                 continue;
             };
-            if player.is_alive() {
-                slot.video_retry = None;
+            let paused_for = video.paused_at.map(|at| at.elapsed()).unwrap_or_default();
+            if paused_for < DEEP_SLEEP_AFTER {
                 continue;
+            }
+            video.resume_position = player.position();
+            tracing::info!(
+                "video deep sleep on {} after {} s auto-paused",
+                slot.device_name,
+                paused_for.as_secs()
+            );
+            video.player = None;
+        }
+    }
+
+    /// Restart an mpv child that died while its slot still owns the output.
+    ///
+    /// mpv can crash on a broken file or a GPU reset, and an audio restart
+    /// can fail to open the player again. Without this the video slot would
+    /// stay black forever: nothing else notices the missing child.
+    fn video_supervision_step(&mut self) {
+        let now = Instant::now();
+        for slot in self.slots.values_mut() {
+            // A slot already marked failed waits for the user to apply again.
+            if slot.state == RunState::Failed {
+                continue;
+            }
+            // An auto-paused slot does not need a live player. Deep sleep
+            // drops it after a minute; a dead one stays gone until resume
+            // restarts it from the remembered position.
+            if slot.auto_paused && slot.state == RunState::Paused {
+                if let Asset::Video(video) = &mut slot.asset {
+                    if video
+                        .player
+                        .as_ref()
+                        .is_some_and(|player| !player.is_alive())
+                    {
+                        video.player = None;
+                    }
+                }
+                continue;
+            }
+            let Asset::Video(video) = &slot.asset else {
+                continue;
+            };
+            if let Some(player) = &video.player {
+                if player.is_alive() {
+                    slot.video_retry = None;
+                    continue;
+                }
             }
             if slot
                 .video_retry
@@ -633,11 +694,18 @@ impl App {
                 continue;
             }
             let paused = slot.state != RunState::Playing;
+            let mut resume = None;
             if let Asset::Video(video) = &mut slot.asset {
                 video.player = None;
+                resume = video.resume_position.take();
             }
             match start_video(&mut slot.asset, &slot.window, slot.config.scale) {
                 Ok(()) => {
+                    if let (Asset::Video(video), Some(seconds)) = (&slot.asset, resume) {
+                        if let Some(player) = &video.player {
+                            player.seek(seconds);
+                        }
+                    }
                     if paused {
                         if let Asset::Video(video) = &slot.asset {
                             if let Some(player) = &video.player {
@@ -764,18 +832,20 @@ impl App {
     /// Start loopback capture and the FFT thread only while a playing
     /// wallpaper needs audio, and stop both when none does.
     fn audio_step(&mut self) {
-        let wanted =
-            self.slots.values().any(|slot| {
-                slot.state == RunState::Playing && matches!(&slot.asset, Asset::Scene(_))
-            }) || self
-                .webs
-                .values()
-                .any(|slot| slot.state == RunState::Playing && slot.config.audio_reactive);
+        let wanted = self.slots.values().any(|slot| {
+            slot.state == RunState::Playing
+                && slot.config.audio_reactive
+                && matches!(&slot.asset, Asset::Scene(_))
+        }) || self
+            .webs
+            .values()
+            .any(|slot| slot.state == RunState::Playing && slot.config.audio_reactive);
         if wanted && self.audio.is_none() {
             let engine = AudioEngine::shared();
             engine.set_active(true);
-            self.audio =
-                Some(Loopback::start(move |samples, rate| engine.push_loopback(samples, rate)));
+            self.audio = Some(Loopback::start(move |samples, rate| {
+                engine.push_loopback(samples, rate)
+            }));
         } else if !wanted && self.audio.is_some() {
             self.audio = None;
             iris_scene::set_audio_active(false);
@@ -819,7 +889,7 @@ impl App {
                         slot.last_present = None;
                         slot.media_origin = None;
                         slot.dirty = true;
-                        resume_media(&mut slot.asset);
+                        resume_media(slot);
                     }
                 }
             }
@@ -1651,7 +1721,7 @@ impl App {
                     slot.last_present = None;
                     slot.media_origin = None;
                     slot.dirty = true;
-                    resume_media(&mut slot.asset);
+                    resume_media(slot);
                 }
             }
         }
@@ -1689,11 +1759,19 @@ impl App {
                 let gain =
                     crate::policy::effective_gain(slot.config.playback.muted, slot.config.volume);
                 // A muted wallpaper opens mpv with no audio device, so a later
-                // unmute has to restart the player once to get sound.
+                // unmute has to restart the player once to get sound. Keep the
+                // saved options current even when no player is running (deep
+                // sleep), so the next start uses the new audio setting.
+                let muted_now = slot.config.playback.muted;
+                let volume_now = slot.config.volume;
+                let scale = slot.config.scale;
                 let mut restart_video = false;
                 if let Asset::Video(video) = &mut slot.asset {
+                    let audio_less = video.options.muted || video.options.volume <= 0.0;
+                    video.options.muted = muted_now;
+                    video.options.volume = volume_now;
                     if let Some(player) = &video.player {
-                        if gain > 0.0 && (video.options.muted || video.options.volume <= 0.0) {
+                        if gain > 0.0 && audio_less {
                             restart_video = true;
                         } else {
                             player.set_volume(gain);
@@ -1701,12 +1779,7 @@ impl App {
                     }
                 }
                 if restart_video {
-                    let muted_now = slot.config.playback.muted;
-                    let volume_now = slot.config.volume;
-                    let scale = slot.config.scale;
                     if let Asset::Video(video) = &mut slot.asset {
-                        video.options.muted = muted_now;
-                        video.options.volume = volume_now;
                         video.player = None;
                     }
                     let paused = slot.state != RunState::Playing;
@@ -1816,15 +1889,50 @@ fn pause_media(asset: &mut Asset) {
             if let Some(player) = &video.player {
                 player.set_paused(true);
             }
+            if video.paused_at.is_none() {
+                video.paused_at = Some(Instant::now());
+            }
         }
         Asset::Gif(gif) => gif.clock.pause(),
         Asset::Still(_) | Asset::Scene(_) => {}
     }
 }
 
-fn resume_media(asset: &mut Asset) {
+/// Resume a paused slot. A video whose mpv was dropped by deep sleep starts
+/// a fresh player and continues from the remembered position.
+fn resume_media(slot: &mut Slot) {
+    let Slot {
+        asset,
+        window,
+        config,
+        ..
+    } = slot;
+    let needs_restart = matches!(asset, Asset::Video(video) if video.player.is_none());
+    if needs_restart {
+        let position = match asset {
+            Asset::Video(video) => video.resume_position.take(),
+            _ => None,
+        };
+        match start_video(asset, window, config.scale) {
+            Ok(()) => {
+                if let (Asset::Video(video), Some(seconds)) = (&*asset, position) {
+                    if let Some(player) = &video.player {
+                        player.seek(seconds);
+                    }
+                }
+            }
+            Err(err) => {
+                if let Asset::Video(video) = asset {
+                    video.resume_position = position;
+                    tracing::warn!("resume {}: {err}", video.path.display());
+                }
+                return;
+            }
+        }
+    }
     match asset {
         Asset::Video(video) => {
+            video.paused_at = None;
             if let Some(player) = &video.player {
                 player.set_paused(false);
             }
@@ -2067,6 +2175,8 @@ fn load_asset(config: &WallpaperConfig, decode_size: Option<(u32, u32)>) -> Resu
                 player: None,
                 path: path.clone(),
                 options,
+                paused_at: None,
+                resume_position: None,
             }));
         }
         WallpaperSource::Image { path } if is_gif(path) => {
@@ -2108,6 +2218,8 @@ fn clone_asset(asset: &Asset) -> Asset {
                 player: None,
                 path: video.path.clone(),
                 options: video.options,
+                paused_at: None,
+                resume_position: None,
             })
         }
         Asset::Gif(gif) => Asset::Gif(GifAsset {
