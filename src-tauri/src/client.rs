@@ -1,4 +1,4 @@
-//! Async length-prefixed client for `lumora-daemon`.
+//! Async length-prefixed client for `furis-daemon`.
 //!
 //! Linux dials the Unix socket. Windows dials `\\.\pipe\iris-ipc-{username}`.
 //! One [`DaemonClient`] is shared by Tauri commands and the tray. Reads and
@@ -27,8 +27,11 @@ use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 const PING_TIMEOUT: Duration = Duration::from_millis(500);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+/// A caller queued behind a slow call gives up instead of waiting the full
+/// 60 s apply timeout. The in-flight call still owns the stream.
+const STREAM_WAIT: Duration = Duration::from_secs(5);
 
-/// Failures talking to `lumora-daemon`. The UI receives the display text.
+/// Failures talking to `furis-daemon`. The UI receives the display text.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     /// `connect` failed before a stream existed.
@@ -57,7 +60,16 @@ pub enum ClientError {
 }
 
 impl ClientError {
-    fn should_reconnect(&self) -> bool {
+    /// Errors where one immediate retry is safe/useful. A timeout is not
+    /// retried: the daemon may still execute the first request, and a second
+    /// 60 s wait would double the UI stall.
+    fn should_retry(&self) -> bool {
+        matches!(self, Self::Connect(_) | Self::Io(_) | Self::Protocol(_))
+    }
+
+    /// The stream cannot be trusted after these errors. A timeout leaves a
+    /// late response in the pipe, which would desync the next request.
+    fn invalidates_stream(&self) -> bool {
         matches!(
             self,
             Self::Connect(_) | Self::Io(_) | Self::Timeout | Self::Protocol(_)
@@ -296,7 +308,7 @@ impl DaemonClient {
         timeout: Duration,
     ) -> Result<ResponseBody, ClientError> {
         match self.roundtrip_once(call, timeout).await {
-            Err(err) if err.should_reconnect() => {
+            Err(err) if err.should_retry() => {
                 tracing::debug!("reconnecting to {}", self.inner.socket.display());
                 self.disconnect().await;
                 self.roundtrip_once(call, timeout).await
@@ -317,7 +329,13 @@ impl DaemonClient {
             .to_payload()
             .map_err(|err| ClientError::Protocol(err.to_string()))?;
 
-        let mut guard = self.inner.stream.lock().await;
+        let wait = timeout.min(STREAM_WAIT);
+        let mut guard = match tokio::time::timeout(wait, self.inner.stream.lock()).await {
+            Ok(guard) => guard,
+            // Another call owns the stream. Do not clear it: that call is
+            // still using it. This caller just reports a timeout.
+            Err(_) => return Err(ClientError::Timeout),
+        };
         if guard.is_none() {
             match connect(&self.inner.socket).await {
                 Ok(stream) => *guard = Some(stream),
@@ -333,7 +351,7 @@ impl DaemonClient {
             Ok(inner) => inner,
             Err(_) => Err(ClientError::Timeout),
         };
-        if result.as_ref().is_err_and(ClientError::should_reconnect) {
+        if result.as_ref().is_err_and(ClientError::invalidates_stream) {
             *guard = None;
         }
         result
@@ -508,6 +526,36 @@ mod tests {
 
         let client = DaemonClient::new(&path);
         let protocol = client.ping().await.expect("ping after reconnect");
+        assert_eq!(protocol, PROTOCOL_VERSION);
+        server.await.expect("server");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn a_timeout_is_not_retried_but_the_next_call_reconnects() {
+        let path = temp_socket("timeout");
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).expect("bind");
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            // First connection: read the request and stay silent long enough
+            // for the client deadline. Holding the stream makes it a timeout,
+            // not an EOF/IO retry.
+            let (mut first, _) = listener.accept().await.expect("first accept");
+            read_payload(&mut first).await;
+            let _ = release_rx.await;
+            drop(first);
+            let (mut second, _) = listener.accept().await.expect("second accept");
+            write_pong(&mut second).await;
+        });
+
+        let client = DaemonClient::new(&path);
+        let err = client.ping().await.expect_err("silent daemon times out");
+        assert!(matches!(err, ClientError::Timeout), "{err:?}");
+        // A timeout must not be retried automatically; only the next call
+        // opens a fresh connection.
+        release_tx.send(()).expect("release server");
+        let protocol = client.ping().await.expect("next call reconnects");
         assert_eq!(protocol, PROTOCOL_VERSION);
         server.await.expect("server");
         let _ = std::fs::remove_file(&path);

@@ -9,7 +9,7 @@ use iris_core::{
     WallpaperStatus,
 };
 use iris_pkg::{ImageKind, MipContent, Package, Project, Scene, Texture};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::State;
 
@@ -264,15 +264,37 @@ pub async fn library_thumbnails(paths: Vec<String>) -> Vec<LibraryThumb> {
     const BATCH: usize = 48;
     const FILE_CAP: u64 = 24 * 1024 * 1024;
     tokio::task::spawn_blocking(move || {
+        let paths: Vec<String> = paths.into_iter().take(BATCH).collect();
+        // Prune once per batch, not once per video.
+        prune_thumb_cache(&thumb_cache_dir(), std::time::SystemTime::now());
+        // A few workers keep the grid responsive while bounding how many
+        // ffmpeg children can run at once.
+        let workers = 4.min(paths.len());
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results = std::sync::Mutex::new(vec![None; paths.len()]);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(path) = paths.get(index) else {
+                            break;
+                        };
+                        let preview = thumb_for(Path::new(path), FILE_CAP);
+                        if let Ok(mut rows) = results.lock() {
+                            rows[index] = preview;
+                        }
+                    }
+                });
+            }
+        });
+        let previews = results.into_inner().unwrap_or_default();
         paths
             .into_iter()
-            .take(BATCH)
-            .map(|path| {
-                let preview = thumb_for(Path::new(&path), FILE_CAP);
-                LibraryThumb {
-                    path,
-                    preview_data_url: preview,
-                }
+            .zip(previews)
+            .map(|(path, preview_data_url)| LibraryThumb {
+                path,
+                preview_data_url,
             })
             .collect()
     })
@@ -338,8 +360,9 @@ fn prune_thumb_cache(dir: &Path, now: std::time::SystemTime) {
 }
 
 /// One frame from a video via ffmpeg, cached in the app data thumbs dir.
-/// Null when ffmpeg is missing or the file does not decode.
+/// Null when ffmpeg is missing, times out, or the file does not decode.
 fn video_thumb_data_url(path: &Path) -> Option<String> {
+    const FFMPEG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() {
         return None;
@@ -349,15 +372,18 @@ fn video_thumb_data_url(path: &Path) -> Option<String> {
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs())?;
-    let cache_dir = thumb_cache_dir();
-    prune_thumb_cache(&cache_dir, std::time::SystemTime::now());
     let out = thumb_cache_file(path, stamp);
     if !out.is_file() {
+        // Write to a per-call temp file and rename, so two workers racing on
+        // the same video cannot interleave into one corrupt cache file.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = out.with_extension(format!("tmp-{}-{seq}", std::process::id()));
         let mut cmd = std::process::Command::new("ffmpeg");
         cmd.args(["-y", "-v", "error", "-ss", "1", "-i"])
             .arg(path)
             .args(["-frames:v", "1", "-vf", "scale=384:-2"])
-            .arg(&out)
+            .arg(&tmp)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         #[cfg(windows)]
@@ -365,8 +391,8 @@ fn video_thumb_data_url(path: &Path) -> Option<String> {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000);
         }
-        let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
-        if !ok {
+        if !run_with_timeout(&mut cmd, FFMPEG_TIMEOUT) || fs::rename(&tmp, &out).is_err() {
+            let _ = fs::remove_file(&tmp);
             return None;
         }
     }
@@ -376,6 +402,30 @@ fn video_thumb_data_url(path: &Path) -> Option<String> {
     }
     let image = decode_preview_bytes("thumb.png", &bytes)?;
     encode_data_url(&image)
+}
+
+/// Run a child to completion but never longer than `timeout`. A hung ffmpeg
+/// (a network path, a broken codec) would otherwise pin a blocking worker.
+fn run_with_timeout(cmd: &mut std::process::Command, timeout: std::time::Duration) -> bool {
+    use std::time::Instant;
+
+    let Ok(mut child) = cmd.spawn() else {
+        return false;
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 /// Clean title: stem only, `-`/`_` become spaces, a trailing download-site
@@ -505,16 +555,16 @@ fn probe_duration_cached(path: &Path, mtime_secs: u64, allow_probe: bool) -> Opt
 fn probe_duration_secs(path: &Path) -> Option<u64> {
     let mut cmd = std::process::Command::new("ffprobe");
     cmd.args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-        ])
-        .arg(path)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+    ])
+    .arg(path)
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -664,7 +714,7 @@ pub async fn ensure_daemon(
         .map_err(|err| err.to_string())
 }
 
-/// Ask a running `lumora-daemon` instance to shut down cleanly.
+/// Ask a running `furis-daemon` instance to shut down cleanly.
 #[tauri::command]
 pub async fn shutdown_daemon(client: State<'_, DaemonClient>) -> Result<(), String> {
     owned(&client)
@@ -1238,7 +1288,7 @@ fn autostart_command_named(value_name: &str) -> Option<String> {
     let text = String::from_utf8_lossy(&output.stdout);
     for line in text.lines() {
         let mut parts = line.split_whitespace();
-        // Lines look like:    LumoraDaemon REG_SZ    "C:\\path\\lumora-daemon.exe"
+        // Lines look like:    LumoraDaemon REG_SZ    "C:\\path\\furis-daemon.exe"
         let _name = parts.next()?;
         let kind = parts.next()?;
         if !kind.eq_ignore_ascii_case("REG_SZ") {
@@ -1612,6 +1662,144 @@ mod tests {
         assert!(validate_workshop_args("https://example.com/a.png", "abc").is_err());
         assert!(validate_workshop_args("https://example.com/a.png", &"g".repeat(64)).is_err());
     }
+
+    #[test]
+    fn workshop_catalog_signature_verifies_ed25519() {
+        let key_hex = "c6ef17fd30f4dde4284ed5c943580feca64758f0cae041aa41629af293aaabae";
+        let sig_hex = "c996d899a0a2e61c2a7932e6c3a31254c703575230c73835c527933dac2ba27944853bcc52b35912a63338dd78670f55ef123b888f3e0b5722be8773f986fd07";
+        let bytes = br#"{"items":[{"id":"demo","title":"Demo","url":"https://example.com/demo.png","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#;
+        let key = parse_workshop_public_key(key_hex).expect("valid key");
+        assert!(verify_workshop_signature(bytes, sig_hex, &key).is_ok());
+
+        let mut tampered = bytes.to_vec();
+        tampered.push(b' ');
+        assert!(verify_workshop_signature(&tampered, sig_hex, &key).is_err());
+
+        let mut flipped = sig_hex.to_owned();
+        flipped.replace_range(0..1, "d");
+        assert!(verify_workshop_signature(bytes, &flipped, &key).is_err());
+        assert!(verify_workshop_signature(bytes, "not-hex", &key).is_err());
+
+        assert!(parse_workshop_public_key("abcd").is_err());
+        assert!(resolve_workshop_public_key(None, None).is_err());
+        assert!(resolve_workshop_public_key(Some(key_hex.to_owned()), None).is_ok());
+        assert!(resolve_workshop_public_key(None, Some(key_hex)).is_ok());
+    }
+
+    #[test]
+    fn workshop_manifest_tracks_and_uninstalls_installed_files() {
+        let dir = scratch("workshop");
+        let imports = dir.join("Imports");
+        fs::create_dir_all(&imports).expect("imports");
+        let manifest = dir.join("workshop-installed.json");
+        let first = imports.join("demo.png");
+        let second = imports.join("demo-2.png");
+        fs::write(&first, b"one").expect("first");
+        fs::write(&second, b"two").expect("second");
+        let entry = |path: &Path, bytes: u64| WorkshopInstalledItem {
+            id: "demo".to_owned(),
+            title: "Demo".to_owned(),
+            path: path.display().to_string(),
+            url: "https://example.com/demo.png".to_owned(),
+            sha256: "a".repeat(64),
+            bytes,
+        };
+        record_workshop_item(&manifest, &imports, entry(&first, 3)).expect("record");
+        assert_eq!(list_workshop_items(&manifest).len(), 1);
+
+        // Reinstalling the same id replaces the record and removes the old file.
+        record_workshop_item(&manifest, &imports, entry(&second, 3)).expect("record again");
+        assert!(!first.exists());
+        assert!(second.exists());
+        let listed = list_workshop_items(&manifest);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].path, second.display().to_string());
+
+        // A hand-edited manifest pointing outside the imports folder is refused.
+        let outside = dir.join("outside.png");
+        fs::write(&outside, b"keep").expect("outside");
+        save_workshop_items(&manifest, &[entry(&outside, 4)]).expect("manifest");
+        assert!(
+            uninstall_workshop_item(&manifest, &imports, &outside.display().to_string()).is_err()
+        );
+        assert!(outside.exists());
+
+        // An untracked path is refused.
+        assert!(
+            uninstall_workshop_item(&manifest, &imports, &second.display().to_string()).is_err()
+        );
+
+        save_workshop_items(&manifest, &[]).expect("reset manifest");
+        record_workshop_item(&manifest, &imports, entry(&second, 3)).expect("record second");
+        uninstall_workshop_item(&manifest, &imports, &second.display().to_string())
+            .expect("uninstall");
+        assert!(!second.exists());
+        assert!(list_workshop_items(&manifest).is_empty());
+
+        // A missing file is pruned from the list instead of lingering.
+        let third = imports.join("missing.png");
+        record_workshop_item(&manifest, &imports, entry(&third, 0)).expect("record missing");
+        assert!(list_workshop_items(&manifest).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_manifest_writes_do_not_drop_entries() {
+        let dir = scratch("workshop-race");
+        let imports = dir.join("Imports");
+        fs::create_dir_all(&imports).expect("imports");
+        let manifest = dir.join("workshop-installed.json");
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let imports = &imports;
+                let manifest = &manifest;
+                scope.spawn(move || {
+                    let path = imports.join(format!("item-{i}.png"));
+                    fs::write(&path, b"x").expect("file");
+                    let entry = WorkshopInstalledItem {
+                        id: format!("id-{i}"),
+                        title: format!("Item {i}"),
+                        path: path.display().to_string(),
+                        url: "https://example.com/x.png".to_owned(),
+                        sha256: "a".repeat(64),
+                        bytes: 1,
+                    };
+                    record_workshop_item(manifest, imports, entry).expect("record");
+                });
+            }
+        });
+        // Without the manifest lock each thread loads the same list and the
+        // last save wins, leaving one entry instead of eight.
+        let listed = list_workshop_items(&manifest);
+        assert_eq!(listed.len(), 8, "{listed:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hung_child_is_killed_after_the_timeout() {
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.args(["/c", "ping", "-n", "20", "127.0.0.1"]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut cmd = std::process::Command::new("sleep");
+            cmd.arg("20");
+            cmd
+        };
+        let started = std::time::Instant::now();
+        assert!(!run_with_timeout(
+            &mut cmd,
+            std::time::Duration::from_millis(200)
+        ));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+    }
 }
 
 /// Folder holding the daemon's daily log files.
@@ -1620,7 +1808,7 @@ pub fn daemon_log_dir() -> String {
     iris_core::log_dir().display().to_string()
 }
 
-const RELEASES_LATEST_URL: &str =
+pub(crate) const RELEASES_LATEST_URL: &str =
     "https://api.github.com/repos/5456SoDa/Furis-Wallpaper/releases/latest";
 
 /// Compare dotted numeric versions ("0.1.6" < "0.1.7"). Returns -1, 0, 1.
@@ -1742,39 +1930,141 @@ fn import_media_blocking(paths: Vec<String>, library: PathBuf) -> Result<Vec<Str
 }
 
 const WORKSHOP_MAX_BYTES: usize = 2 * 1024 * 1024;
+const WORKSHOP_SIG_MAX_BYTES: usize = 4096;
+const WORKSHOP_MANIFEST: &str = "workshop-installed.json";
 
-/// Fetch the static Workshop catalog JSON over HTTPS and check its schema.
+/// One Workshop item installed into `Pictures/Furis/Imports`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkshopInstalledItem {
+    pub id: String,
+    pub title: String,
+    pub path: String,
+    pub url: String,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
+pub(crate) fn resolve_workshop_public_key(
+    runtime: Option<String>,
+    compiled: Option<&str>,
+) -> Result<[u8; 32], String> {
+    let raw = runtime
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            compiled
+                .map(str::to_owned)
+                .filter(|value| !value.trim().is_empty())
+        })
+        .ok_or_else(|| {
+            "catalog: signing key is not configured (set FURIS_WORKSHOP_PUBLIC_KEY)".to_owned()
+        })?;
+    parse_workshop_public_key(&raw)
+}
+
+fn parse_workshop_public_key(raw: &str) -> Result<[u8; 32], String> {
+    let bytes = hex::decode(raw.trim())
+        .map_err(|_| "catalog: public key must be 64 hex characters".to_owned())?;
+    let key: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| "catalog: public key must be 64 hex characters".to_owned())?;
+    ed25519_dalek::VerifyingKey::from_bytes(&key)
+        .map_err(|_| "catalog: public key is not a valid Ed25519 key".to_owned())?;
+    Ok(key)
+}
+
+fn workshop_public_key() -> Result<[u8; 32], String> {
+    resolve_workshop_public_key(
+        std::env::var("FURIS_WORKSHOP_PUBLIC_KEY").ok(),
+        option_env!("FURIS_WORKSHOP_PUBLIC_KEY"),
+    )
+}
+
+fn verify_workshop_signature(
+    bytes: &[u8],
+    signature_hex: &str,
+    key: &[u8; 32],
+) -> Result<(), String> {
+    let raw = hex::decode(signature_hex.trim())
+        .map_err(|_| "catalog: signature must be 128 hex characters".to_owned())?;
+    let signature_bytes: [u8; 64] = raw
+        .try_into()
+        .map_err(|_| "catalog: signature must be 128 hex characters".to_owned())?;
+    let verifying = ed25519_dalek::VerifyingKey::from_bytes(key)
+        .map_err(|_| "catalog: public key is not a valid Ed25519 key".to_owned())?;
+    let signature = ed25519_dalek::Signature::from_bytes(&signature_bytes);
+    verifying
+        .verify_strict(bytes, &signature)
+        .map_err(|_| "catalog: signature does not match the catalog".to_owned())
+}
+
+async fn fetch_workshop_bytes(
+    client: &reqwest::Client,
+    url: reqwest::Url,
+    max: usize,
+    label: &str,
+) -> Result<Vec<u8>, String> {
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|err| format!("{label}: {err}"))?;
+    if !response.status().is_success() {
+        return Err(format!("{label}: HTTP {}", response.status()));
+    }
+    if let Some(length) = response.content_length() {
+        if length > max as u64 {
+            return Err(format!("{label}: file is too large"));
+        }
+    }
+    // Stream in chunks and stop at the cap: a server without a
+    // Content-Length must not be able to buffer an unbounded body.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| format!("{label}: {err}"))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > max {
+            return Err(format!("{label}: file is too large"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// Fetch the static Workshop catalog over HTTPS, verify its Ed25519
+/// signature against `FURIS_WORKSHOP_PUBLIC_KEY`, and check its schema.
+/// The detached signature lives at `<catalog-url>.sig` as 128 hex characters
+/// (or 64 raw bytes) over the exact catalog file bytes.
 #[tauri::command]
 pub async fn workshop_catalog(url: String) -> Result<serde_json::Value, String> {
     let parsed = reqwest::Url::parse(url.trim()).map_err(|err| format!("catalog url: {err}"))?;
     if parsed.scheme() != "https" {
         return Err("catalog url must use https".to_owned());
     }
+    let mut signature_url = parsed.clone();
+    signature_url.set_path(&format!("{}.sig", parsed.path()));
+    signature_url.set_fragment(None);
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|err| format!("catalog: {err}"))?;
-    let response = client
-        .get(parsed)
-        .send()
-        .await
-        .map_err(|err| format!("catalog: {err}"))?;
-    if !response.status().is_success() {
-        return Err(format!("catalog: HTTP {}", response.status()));
-    }
-    if let Some(length) = response.content_length() {
-        if length > WORKSHOP_MAX_BYTES as u64 {
-            return Err("catalog: file is too large".to_owned());
-        }
-    }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|err| format!("catalog: {err}"))?;
-    if bytes.len() > WORKSHOP_MAX_BYTES {
-        return Err("catalog: file is too large".to_owned());
-    }
+    let bytes = fetch_workshop_bytes(&client, parsed, WORKSHOP_MAX_BYTES, "catalog").await?;
+    let key = workshop_public_key()?;
+    let signature_bytes = fetch_workshop_bytes(
+        &client,
+        signature_url,
+        WORKSHOP_SIG_MAX_BYTES,
+        "catalog signature",
+    )
+    .await?;
+    let signature_hex = match std::str::from_utf8(&signature_bytes) {
+        Ok(text) if text.trim().len() == 128 => text.trim().to_owned(),
+        _ if signature_bytes.len() == 64 => hex::encode(&signature_bytes),
+        _ => return Err("catalog signature: expected 128 hex characters".to_owned()),
+    };
+    verify_workshop_signature(&bytes, &signature_hex, &key)?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|err| format!("catalog: invalid JSON ({err})"))?;
     validate_workshop_catalog(&value)?;
@@ -1815,28 +2105,186 @@ fn validate_workshop_args(url: &str, sha256: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Download one Workshop item through the guarded URL importer, then check
-/// its SHA-256 against the catalog. A mismatch deletes the file.
+fn workshop_manifest_path() -> PathBuf {
+    crate::store::data_dir().join(WORKSHOP_MANIFEST)
+}
+
+/// Serializes every read-modify-write of the Workshop manifest. Install,
+/// uninstall, and listing run on different blocking threads; without this
+/// lock two of them can load the same list and the last save wins, dropping
+/// an entry (and leaking its file).
+static WORKSHOP_MANIFEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_workshop_manifest() -> std::sync::MutexGuard<'static, ()> {
+    WORKSHOP_MANIFEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn load_workshop_items(manifest: &Path) -> Vec<WorkshopInstalledItem> {
+    fs::read(manifest)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn save_workshop_items(manifest: &Path, items: &[WorkshopInstalledItem]) -> Result<(), String> {
+    if let Some(parent) = manifest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("workshop: {}: {err}", parent.display()))?;
+    }
+    let data = serde_json::to_vec_pretty(items).map_err(|err| format!("workshop: {err}"))?;
+    fs::write(manifest, data).map_err(|err| format!("workshop: {}: {err}", manifest.display()))
+}
+
+fn remove_workshop_file(path: &Path, imports: &Path) -> Result<(), String> {
+    let Some(parent) = path.parent() else {
+        return Err("workshop: refusing to remove a file outside the imports folder".to_owned());
+    };
+    let imports_canon = imports
+        .canonicalize()
+        .map_err(|err| format!("workshop: {}: {err}", imports.display()))?;
+    let parent_canon = parent
+        .canonicalize()
+        .map_err(|err| format!("workshop: {}: {err}", parent.display()))?;
+    if parent_canon != imports_canon {
+        return Err("workshop: refusing to remove a file outside the imports folder".to_owned());
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("workshop: remove {}: {err}", path.display())),
+    }
+}
+
+fn record_workshop_item(
+    manifest: &Path,
+    imports: &Path,
+    entry: WorkshopInstalledItem,
+) -> Result<(), String> {
+    let old_path = {
+        let _guard = lock_workshop_manifest();
+        let mut items = load_workshop_items(manifest);
+        let old_path = items
+            .iter()
+            .find(|item| item.id == entry.id && item.path != entry.path)
+            .map(|item| item.path.clone());
+        items.retain(|item| item.id != entry.id && item.path != entry.path);
+        items.push(entry);
+        save_workshop_items(manifest, &items)?;
+        old_path
+    };
+    if let Some(old_path) = old_path {
+        if let Err(err) = remove_workshop_file(Path::new(&old_path), imports) {
+            tracing::warn!("workshop: old install cleanup: {err}");
+        }
+    }
+    Ok(())
+}
+
+fn list_workshop_items(manifest: &Path) -> Vec<WorkshopInstalledItem> {
+    let _guard = lock_workshop_manifest();
+    let items = load_workshop_items(manifest);
+    let existing: Vec<_> = items
+        .iter()
+        .filter(|item| fs::metadata(&item.path).is_ok_and(|meta| meta.is_file()))
+        .cloned()
+        .collect();
+    if existing.len() != items.len() {
+        let _ = save_workshop_items(manifest, &existing);
+    }
+    existing
+}
+
+fn uninstall_workshop_item(manifest: &Path, imports: &Path, path: &str) -> Result<(), String> {
+    let _guard = lock_workshop_manifest();
+    let mut items = load_workshop_items(manifest);
+    let Some(index) = items.iter().position(|item| item.path == path) else {
+        return Err("workshop: item is not installed through Workshop".to_owned());
+    };
+    let file_path = PathBuf::from(&items[index].path);
+    remove_workshop_file(&file_path, imports)?;
+    items.remove(index);
+    save_workshop_items(manifest, &items)
+}
+
+/// Download one Workshop item through the guarded URL importer, check its
+/// SHA-256 against the catalog, and record it for the uninstall flow. A
+/// mismatch deletes the file.
 #[tauri::command]
 pub async fn workshop_install(
     url: String,
     sha256: String,
+    id: Option<String>,
+    title: Option<String>,
 ) -> Result<crate::import_url::ImportedMedia, String> {
-    use sha2::Digest;
-
     validate_workshop_args(&url, &sha256)?;
+    let source_url = url.clone();
     let imported = crate::import_url::import_media_url(url).await?;
     let digest = {
-        let mut file = fs::File::open(&imported.path).map_err(|err| format!("verify: {err}"))?;
-        let mut hasher = sha2::Sha256::new();
-        std::io::copy(&mut file, &mut hasher).map_err(|err| format!("verify: {err}"))?;
-        hex::encode(hasher.finalize())
+        let path = imported.path.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+            let mut file = fs::File::open(&path).map_err(|err| format!("verify: {err}"))?;
+            let mut hasher = sha2::Sha256::new();
+            std::io::copy(&mut file, &mut hasher).map_err(|err| format!("verify: {err}"))?;
+            Ok(hex::encode(hasher.finalize()))
+        })
+        .await
+        .map_err(|err| format!("verify: {err}"))??
     };
     if !digest.eq_ignore_ascii_case(sha256.trim()) {
         let _ = fs::remove_file(&imported.path);
         return Err("verify: SHA-256 does not match the catalog".to_owned());
     }
+    let imports = crate::import_url::import_dir()?;
+    let manifest = workshop_manifest_path();
+    let id = id
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| source_url.clone());
+    let title = title
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            Path::new(&imported.path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| source_url.clone())
+        });
+    let entry = WorkshopInstalledItem {
+        id,
+        title,
+        path: imported.path.clone(),
+        url: source_url,
+        sha256: sha256.trim().to_ascii_lowercase(),
+        bytes: imported.bytes,
+    };
+    if let Err(err) = record_workshop_item(&manifest, &imports, entry) {
+        let _ = fs::remove_file(&imported.path);
+        return Err(err);
+    }
     Ok(imported)
+}
+
+/// Installed Workshop items whose files still exist.
+#[tauri::command]
+pub async fn workshop_installed() -> Result<Vec<WorkshopInstalledItem>, String> {
+    let manifest = workshop_manifest_path();
+    tauri::async_runtime::spawn_blocking(move || list_workshop_items(&manifest))
+        .await
+        .map_err(|err| format!("workshop: {err}"))
+}
+
+/// Remove one Workshop-installed file and its manifest entry.
+#[tauri::command]
+pub async fn workshop_uninstall(path: String) -> Result<(), String> {
+    let imports = crate::import_url::import_dir()?;
+    let manifest = workshop_manifest_path();
+    tauri::async_runtime::spawn_blocking(move || {
+        uninstall_workshop_item(&manifest, &imports, path.trim())
+    })
+    .await
+    .map_err(|err| format!("workshop: {err}"))?
 }
 
 #[cfg(test)]

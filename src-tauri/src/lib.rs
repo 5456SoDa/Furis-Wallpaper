@@ -11,6 +11,7 @@ mod persist;
 mod safemode;
 mod store;
 mod supervisor;
+mod update;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -110,6 +111,9 @@ pub fn run() {
             commands::import_media_files,
             commands::workshop_catalog,
             commands::workshop_install,
+            commands::workshop_installed,
+            commands::workshop_uninstall,
+            update::install_update,
         ])
         .setup(move |app| {
             // Static asset scope covers Pictures/Video; also allow the

@@ -27,7 +27,7 @@ pub enum SupervisorError {
 /// Ping the default socket. Spawn `furis-daemon` when the ping fails, then
 /// retry with exponential backoff for up to three seconds.
 pub async fn ensure_running(client: &DaemonClient) -> Result<(), SupervisorError> {
-    ensure_with(client, spawn_lumora_daemon).await
+    ensure_with(client, spawn_furis_daemon).await
 }
 
 async fn ensure_with<F, Fut>(client: &DaemonClient, spawn: F) -> Result<(), SupervisorError>
@@ -122,7 +122,7 @@ async fn wait_for_pipe_clear(client: &DaemonClient, within: Duration) {
     }
 }
 
-async fn spawn_lumora_daemon() -> Result<(), String> {
+async fn spawn_furis_daemon() -> Result<(), String> {
     // Sibling first, always. A daemon on PATH can be an older install
     // (for example a stale copy left in a dev folder), and starting it
     // would bring back the exact stale-daemon bug this fixes.
@@ -233,9 +233,9 @@ fn daemon_file_name() -> &'static str {
 mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
     #[cfg(unix)]
     use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[cfg(unix)]

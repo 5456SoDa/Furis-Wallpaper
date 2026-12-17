@@ -368,7 +368,7 @@ pub(crate) fn create_unique(
     ))
 }
 
-fn import_dir() -> Result<PathBuf, String> {
+pub(crate) fn import_dir() -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .filter(|value| !value.is_empty())
@@ -379,7 +379,7 @@ fn import_dir() -> Result<PathBuf, String> {
     Ok(import_dir_under(&home))
 }
 
-fn import_dir_under(home: &Path) -> PathBuf {
+pub(crate) fn import_dir_under(home: &Path) -> PathBuf {
     home.join("Pictures").join("Furis").join("Imports")
 }
 
@@ -425,7 +425,7 @@ mod tests {
     #[test]
     fn create_unique_refuses_an_existing_name() {
         let dir = std::env::temp_dir().join(format!(
-            "lumora-import-{}-{}",
+            "furis-import-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
