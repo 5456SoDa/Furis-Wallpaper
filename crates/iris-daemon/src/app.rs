@@ -129,6 +129,8 @@ struct App {
     write_armed: bool,
     running: bool,
     shutdown_after_flush: bool,
+    /// Latest moment shutdown may wait for a slow client to read its reply.
+    shutdown_deadline: Option<std::time::Instant>,
     pointer: [f32; 2],
     socket_path: Option<PathBuf>,
     handle: LoopHandle<'static, App>,
@@ -249,6 +251,7 @@ pub(crate) fn serve(config: iris_core::DaemonConfig) -> Result<(), Error> {
         write_armed: false,
         running: true,
         shutdown_after_flush: false,
+        shutdown_deadline: None,
         pointer: [0.0, 0.0],
         socket_path: None,
         handle,
@@ -2123,6 +2126,8 @@ impl App {
         if stop_after_write {
             if pending {
                 self.shutdown_after_flush = true;
+                self.shutdown_deadline =
+                    Some(std::time::Instant::now() + Duration::from_secs(3));
                 self.arm_write_timer();
             } else {
                 self.signal.stop();
@@ -2392,7 +2397,11 @@ impl App {
         let timer = Timer::from_duration(WRITE_RETRY);
         match self.handle.insert_source(timer, |_instant, _meta, app| {
             app.flush_all();
-            if app.any_outgoing() {
+            let overdue = app.shutdown_after_flush
+                && app
+                    .shutdown_deadline
+                    .is_some_and(|deadline| std::time::Instant::now() >= deadline);
+            if app.any_outgoing() && !overdue {
                 TimeoutAction::ToDuration(WRITE_RETRY)
             } else {
                 app.write_armed = false;
