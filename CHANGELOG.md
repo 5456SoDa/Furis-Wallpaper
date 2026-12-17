@@ -3,6 +3,84 @@
 All notable changes to Furis are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Furis uses SemVer.
+Entries before 0.3.1 use the project's former Lumora name.
+
+## [Unreleased]
+
+### Added
+
+- The manager's engine telemetry now includes child processes such as the
+  embedded mpv, so the CPU and memory readouts cover the whole engine, not
+  just the daemon.
+- Video slots supervise their mpv process: a dead player is restarted with
+  capped backoff (2 s up to 30 s, five attempts) and the slot is marked failed
+  after that. A video that stays auto-paused for 60 s drops its mpv process to
+  release its decoder and GPU memory, and resumes from the saved position.
+
+### Changed
+
+- Frame pacing wakes at the configured FPS cap instead of spinning while a
+  dirty slot waits for its cap. Video slots no longer keep the daemon frame
+  loop awake, and battery-static wallpapers stop after their first frame.
+- Audio capture and the FFT thread start only for wallpapers with audio
+  reactivity enabled. Before, any playing scene started loopback capture.
+- Web wallpapers receive pointer updates only when the cursor position or
+  buttons change, instead of one script evaluation per frame.
+- mpv commands go through a bounded writer thread, so a hung mpv cannot block
+  the daemon, and mpv logs at `warn` level instead of info.
+- The update download uses connect and read timeouts instead of a single 60 s
+  request deadline, so a 400 MiB installer is not cut off on a slow link.
+- The daemon client no longer retries a call after a timeout or a protocol
+  error, since the request may already have run. The next call reconnects.
+- The app icon set, window icon, and UI brand mark now use the Neon Aurora F
+  logo.
+
+### Fixed
+
+- `ffprobe` duration probes time out after 5 s instead of pinning a blocking
+  thread on a malformed file or a dead network share.
+- Autostart path repair works again. Parsing `reg query` output used to return
+  early on the key header, so a stale Run entry was never corrected. The
+  startup check runs `reg query` without a console window.
+- An auto-paused video no longer restarts a dead mpv only to drop it again.
+  Resume restarts it once from the remembered position, and mute or volume
+  changes made while the player is in deep sleep apply when it starts.
+- Safe Mode now engages when the daemon dies before answering any ping. The
+  watchdog counted at most one crash for a daemon that never came up, so it
+  respawned it forever.
+- The in-app updater can exit the manager after starting the installer. The
+  tray `prevent_exit` handler also blocked the updater's programmatic exit, so
+  the installer could not replace the running executable.
+- Daemon shutdown no longer waits forever for a client that stopped reading
+  the reply. The wait is capped at 3 s.
+- Scene previews and scene asset reads resolve symlinks and require the result
+  to stay inside the scene root.
+- Video thumbnail cache writes use a temp file with a `.png` extension and an
+  atomic rename, so concurrent workers cannot leave a corrupt cache entry.
+- Workshop manifest updates are serialized, so concurrent install, uninstall,
+  and listing calls cannot drop entries. Thumbnail batches prune the cache
+  once, run four workers, and kill a stuck ffmpeg after 10 s.
+
+### Security
+
+- `.pkg` parsing now caps the total bytes copied across all entries, not only
+  each entry range. Overlapping directory entries could otherwise turn a small
+  archive into a huge allocation.
+- `.tex` decoding now has an aggregate budget across every image and mip, on
+  top of the per-mip cap.
+- Embedded texture previews use the same capped image decoder as other
+  previews (32 MiB, 16384 px), instead of an unbounded decode.
+- Release metadata is streamed with a 2 MiB cap, and a failed update removes
+  its temporary download directory.
+- The Windows pipe security code reads `TOKEN_USER` unaligned instead of
+  assuming the byte buffer happens to be aligned.
+- The URL importer ignores system proxies, so a proxy cannot bypass the
+  DNS address pinning that blocks local-network downloads. A download that
+  ends before its declared Content-Length is rejected and removed.
+- The startup update check caps the release metadata at 2 MiB, matching the
+  installer path, and requires HTTPS.
+- Workshop installs write the manifest atomically, and an oversized manifest
+  file is ignored instead of read into memory.
 
 ## [0.4.1] - 2026-12-17
 
@@ -510,3 +588,7 @@ not need to uninstall 0.1.1 first.
 ## [0.1.0] - 2026-12-09
 
 - First tagged build.
+
+---
+
+Release notes and tags: <https://github.com/5456SoDa/Furis-Wallpaper/releases>
