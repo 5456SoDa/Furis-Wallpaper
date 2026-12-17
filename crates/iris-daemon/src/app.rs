@@ -134,6 +134,7 @@ struct App {
     handle: LoopHandle<'static, App>,
     signal: LoopSignal,
     telemetry: iris_telemetry::Hub,
+    session_probe: iris_telemetry::SessionProbe,
     pause_on_fullscreen: bool,
     pause_on_game: bool,
     webs: HashMap<u32, crate::loader::WebSlot>,
@@ -144,7 +145,7 @@ struct App {
     playlist: Option<crate::playlist::PlaylistState>,
     /// Still image shown through the desktop background when layer-shell is absent.
     desktop: Option<crate::desktop_bg::DesktopBackground>,
-    /// The `lumora-daemon` binary sets this. Library tests leave it off.
+    /// The `furis-daemon` binary sets this. Library tests leave it off.
     restore_wallpaper: bool,
     restored: bool,
 }
@@ -253,6 +254,7 @@ pub(crate) fn serve(config: iris_core::DaemonConfig) -> Result<(), Error> {
         handle,
         signal,
         telemetry: iris_telemetry::Hub::start(iris_telemetry::DEFAULT_INTERVAL),
+        session_probe: iris_telemetry::SessionProbe::start(),
         pause_on_fullscreen,
         pause_on_game,
         webs: HashMap::new(),
@@ -2167,7 +2169,11 @@ impl App {
     }
 
     fn apply_context(&mut self) {
-        self.playlist_step();
+        let locked = self.session_probe.locked();
+        let suspended = self.session_probe.suspended();
+        if !locked && !suspended {
+            self.playlist_step();
+        }
         let fullscreen = self.telemetry.is_fullscreen_app_active();
         let daemon_fullscreen = self.pause_on_fullscreen;
         let daemon_game = self.pause_on_game;
@@ -2178,8 +2184,8 @@ impl App {
                 daemon_game,
                 &slot.config,
                 fullscreen,
-                false,
-                false,
+                locked,
+                suspended,
             );
             let playing = slot.state == RunState::Playing;
             match crate::policy::context_step(slot.user_paused, slot.auto_paused, playing, want) {
@@ -2325,17 +2331,16 @@ impl App {
         let fullscreen = self.telemetry.is_fullscreen_app_active();
         let daemon_fullscreen = self.pause_on_fullscreen;
         let daemon_game = self.pause_on_game;
+        let locked = self.session_probe.locked();
+        let suspended = self.session_probe.suspended();
         for slot in self.webs.values_mut() {
-            // Linux has no lock/suspend probe in the daemon yet, so the
-            // hard pause stays off here. Wayland compositors stop sending
-            // frame callbacks while suspended anyway.
             crate::loader::apply_policy(
                 slot,
                 fullscreen,
                 daemon_fullscreen,
                 daemon_game,
-                false,
-                false,
+                locked,
+                suspended,
             );
         }
     }

@@ -108,16 +108,20 @@ pub(crate) fn frame_period(cap: Option<u32>) -> Duration {
     period.max(Duration::from_millis(16))
 }
 
+/// Time left before the cap window opens, or `None` when a frame is due.
+///
+/// A cap of 0 means "no cap" everywhere else, so it is not a one-second delay.
+pub(crate) fn cap_wait(last: Option<Instant>, cap: Option<u32>) -> Option<Duration> {
+    let cap = cap.filter(|cap| *cap > 0)?;
+    let last = last?;
+    let minimum = Duration::from_secs_f64(1.0 / f64::from(cap));
+    let elapsed = last.elapsed();
+    (elapsed < minimum).then(|| minimum - elapsed)
+}
+
 /// True when `last` is still inside the cap window.
 pub(crate) fn under_cap(last: Option<Instant>, cap: Option<u32>) -> bool {
-    let Some(cap) = cap else {
-        return false;
-    };
-    let Some(last) = last else {
-        return false;
-    };
-    let minimum = Duration::from_secs_f64(1.0 / f64::from(cap.max(1)));
-    last.elapsed() < minimum
+    cap_wait(last, cap).is_some()
 }
 
 /// Shader inputs, linearly blended by time since the last poll.
@@ -224,6 +228,19 @@ mod tests {
         assert_eq!(effective_fps(&config(Some(10), Some(15)), true), Some(10));
         assert_eq!(effective_fps(&config(Some(60), Some(15)), false), Some(60));
         assert_eq!(effective_fps(&config(None, None), true), None);
+    }
+
+    #[test]
+    fn cap_wait_handles_zero_and_returns_remaining_time() {
+        assert_eq!(cap_wait(None, None), None);
+        assert_eq!(cap_wait(Some(Instant::now()), None), None);
+        assert_eq!(cap_wait(Some(Instant::now()), Some(0)), None);
+        assert_eq!(cap_wait(None, Some(30)), None);
+        let wait = cap_wait(Some(Instant::now()), Some(30)).expect("inside cap window");
+        assert!(wait <= Duration::from_secs_f64(1.0 / 30.0), "{wait:?}");
+        assert!(wait > Duration::ZERO);
+        assert!(!under_cap(Some(Instant::now()), Some(0)));
+        assert!(under_cap(Some(Instant::now()), Some(30)));
     }
 
     #[test]

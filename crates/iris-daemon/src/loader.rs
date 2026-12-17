@@ -176,7 +176,8 @@ pub(crate) fn user_resume(slot: &mut WebSlot) {
 ///
 /// `locked`/`suspended` pause unconditionally, even when the user turned
 /// fullscreen pausing off, because the desktop cannot be seen at all then.
-/// Linux passes `false` for both: it has no lock/suspend probe yet.
+/// Linux reads both from the D-Bus session probe; Windows from the desktop
+/// session and power notifications.
 pub(crate) fn apply_policy(
     slot: &mut WebSlot,
     fullscreen: bool,
