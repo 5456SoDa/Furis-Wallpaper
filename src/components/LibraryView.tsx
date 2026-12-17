@@ -43,7 +43,7 @@ import {
   SegmentedControl,
 } from "./ui/Primitives";
 import { WorkshopView } from "./WorkshopView";
-import { WORKSHOP_ENABLED, parentDir } from "../workshop";
+import { parentDir } from "../workshop";
 
 interface LibraryViewProps {
   language: Language;
@@ -368,9 +368,13 @@ export function LibraryView({
   // Only the first load uses `initialPath`. Later updates come from this view
   // saving the folder it just opened, and must not reopen it.
   const startedRef = useRef(false);
+  // Opens can overlap (refresh + browse + breadcrumb); only the newest one
+  // may write entries, error, or loading state.
+  const openSeqRef = useRef(0);
 
   const openFolder = useCallback(
     async (targetPath: string, remember = true) => {
+      const seq = ++openSeqRef.current;
       setLoading(true);
       setError(null);
       setPicked([]);
@@ -378,6 +382,7 @@ export function LibraryView({
       try {
         const resolvedPath = targetPath.trim() || (await defaultLibraryPath());
         const listing = await listLibrary(resolvedPath);
+        if (seq !== openSeqRef.current) return;
         // Let the asset protocol read this exact folder (video thumbs,
         // inspector media). Outside the user-picked folder, the static
         // scope in tauri.conf.json still applies.
@@ -392,9 +397,9 @@ export function LibraryView({
         if (remember) onFolderChange?.(listing.path);
         await hydrateThumbs(listing.entries, true);
       } catch (err) {
-        setError(errorText(err));
+        if (seq === openSeqRef.current) setError(errorText(err));
       } finally {
-        setLoading(false);
+        if (seq === openSeqRef.current) setLoading(false);
       }
     },
     [hydrateThumbs, onFolderChange],
@@ -934,6 +939,9 @@ export function LibraryView({
             const dir = parentDir(path);
             if (dir) void openFolder(dir, false);
           }}
+          onUninstalled={() => {
+            void openFolder(folder, false);
+          }}
         />
       ) : null}
 
@@ -980,16 +988,14 @@ export function LibraryView({
           >
             {t(language, "lib.default")}
           </Button>
-          {WORKSHOP_ENABLED ? (
-            <Button
-              variant="ghost"
-              size="md"
-              onClick={() => setShowWorkshop(true)}
-              title={t(language, "workshop.subtitle")}
-            >
-              {t(language, "workshop.button")}
-            </Button>
-          ) : null}
+          <Button
+            variant="ghost"
+            size="md"
+            onClick={() => setShowWorkshop(true)}
+            title={t(language, "workshop.subtitle")}
+          >
+            {t(language, "workshop.button")}
+          </Button>
 
           {editingPath || breadcrumbs.length === 0 ? (
             <div className="flex min-w-[200px] flex-1 flex-wrap items-center gap-2">

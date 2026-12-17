@@ -104,7 +104,17 @@ export function daemonLogDir(): Promise<string> {
 
 /** Latest release tag newer than this build, or null. Silent when offline. */
 export function checkLatestRelease(): Promise<string | null> {
-  return invoke<string | null>("check_latest_release").catch(() => null);
+  return invoke<string | null>("check_latest_release");
+}
+
+export interface UpdateOutcome {
+  method: "installer-started" | "opened";
+  path: string;
+}
+
+/** Download, verify, and start the newest release installer. */
+export function installUpdate(): Promise<UpdateOutcome> {
+  return invoke<UpdateOutcome>("install_update");
 }
 
 export interface LibraryThumb {
@@ -158,8 +168,35 @@ export function workshopCatalog(url: string): Promise<{ items?: WorkshopCatalogI
   return invoke<{ items?: WorkshopCatalogItem[] }>("workshop_catalog", { url });
 }
 
-export function workshopInstall(url: string, sha256: string): Promise<ImportedMedia> {
-  return invoke<ImportedMedia>("workshop_install", { url, sha256 });
+export interface InstalledWorkshopItem {
+  id: string;
+  title: string;
+  path: string;
+  url: string;
+  sha256: string;
+  bytes: number;
+}
+
+export function workshopInstall(
+  url: string,
+  sha256: string,
+  id?: string,
+  title?: string,
+): Promise<ImportedMedia> {
+  return invoke<ImportedMedia>("workshop_install", {
+    url,
+    sha256,
+    id: id ?? null,
+    title: title ?? null,
+  });
+}
+
+export function workshopInstalled(): Promise<InstalledWorkshopItem[]> {
+  return invoke<InstalledWorkshopItem[]>("workshop_installed");
+}
+
+export function workshopUninstall(path: string): Promise<void> {
+  return invoke<void>("workshop_uninstall", { path });
 }
 
 export function importMediaUrl(url: string): Promise<ImportedMedia> {

@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorText, workshopCatalog, workshopInstall, type WorkshopCatalogItem } from "../api";
+import {
+  errorText,
+  workshopCatalog,
+  workshopInstall,
+  workshopInstalled,
+  workshopUninstall,
+  type InstalledWorkshopItem,
+  type WorkshopCatalogItem,
+} from "../api";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { t, type Language } from "../i18n";
 import { Button, IconButton } from "./ui/Primitives";
@@ -12,6 +20,7 @@ interface WorkshopViewProps {
   language: Language;
   onClose: () => void;
   onInstalled: (path: string) => void;
+  onUninstalled?: () => void;
 }
 
 function formatBytes(bytes?: number): string {
@@ -21,12 +30,19 @@ function formatBytes(bytes?: number): string {
   return `${bytes} B`;
 }
 
-export function WorkshopView({ language, onClose, onInstalled }: WorkshopViewProps) {
+export function WorkshopView({
+  language,
+  onClose,
+  onInstalled,
+  onUninstalled,
+}: WorkshopViewProps) {
   const [items, setItems] = useState<WorkshopCatalogItem[] | null>(null);
+  const [installed, setInstalled] = useState<InstalledWorkshopItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [uninstallBusy, setUninstallBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [installError, setInstallError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, true);
 
@@ -38,11 +54,20 @@ export function WorkshopView({ language, onClose, onInstalled }: WorkshopViewPro
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const loadInstalled = useCallback(async () => {
+    try {
+      setInstalled(await workshopInstalled());
+    } catch {
+      // Keep the previous list when the bridge is not ready yet.
+    }
+  }, []);
+
   const load = useCallback(async () => {
+    setNotice(null);
     if (!CATALOG_URL) return;
     setItems(null);
     setError(null);
-    setInstallError(null);
+    setActionError(null);
     try {
       const catalog = await workshopCatalog(CATALOG_URL);
       setItems(Array.isArray(catalog.items) ? catalog.items : []);
@@ -52,22 +77,40 @@ export function WorkshopView({ language, onClose, onInstalled }: WorkshopViewPro
   }, []);
 
   useEffect(() => {
+    void loadInstalled();
     void load();
-  }, [load]);
+  }, [load, loadInstalled]);
 
   async function install(item: WorkshopCatalogItem) {
     const id = item.id || item.url;
     setBusyId(id);
     setNotice(null);
-    setInstallError(null);
+    setActionError(null);
     try {
-      const media = await workshopInstall(item.url, item.sha256);
+      const media = await workshopInstall(item.url, item.sha256, item.id, item.title);
       setNotice(t(language, "workshop.installed", { title: item.title || item.url }));
+      void loadInstalled();
       onInstalled(media.path);
     } catch (err) {
-      setInstallError(errorText(err));
+      setActionError(errorText(err));
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function uninstall(item: InstalledWorkshopItem) {
+    setUninstallBusy(item.path);
+    setNotice(null);
+    setActionError(null);
+    try {
+      await workshopUninstall(item.path);
+      setInstalled((prev) => prev.filter((row) => row.path !== item.path));
+      setNotice(t(language, "workshop.uninstalled", { title: item.title || item.url }));
+      onUninstalled?.();
+    } catch (err) {
+      setActionError(errorText(err));
+    } finally {
+      setUninstallBusy(null);
     }
   }
 
@@ -113,6 +156,41 @@ export function WorkshopView({ language, onClose, onInstalled }: WorkshopViewPro
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+          {installed.length > 0 ? (
+            <section className="mb-5 rounded-[var(--radius-md)] border border-border bg-surface-2/60 p-3 sm:p-4">
+              <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                {t(language, "workshop.installedTitle")}
+              </h3>
+              <ul className="space-y-2">
+                {installed.map((item) => (
+                  <li
+                    key={item.path}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-sm)] bg-surface-1 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-[13px] font-medium text-foreground">
+                        {item.title || item.url}
+                      </p>
+                      <p className="truncate font-mono text-[11px] text-muted-foreground">
+                        {item.path}
+                      </p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={uninstallBusy !== null}
+                      onClick={() => void uninstall(item)}
+                    >
+                      {uninstallBusy === item.path
+                        ? t(language, "workshop.uninstalling")
+                        : t(language, "workshop.uninstall")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
           {!CATALOG_URL ? (
             <p className="rounded-[var(--radius-md)] border border-border bg-surface-2 px-5 py-8 text-center text-[13px] leading-relaxed text-muted-foreground">
               {t(language, "workshop.notConfigured")}
@@ -167,7 +245,7 @@ export function WorkshopView({ language, onClose, onInstalled }: WorkshopViewPro
                         className="mt-3 self-start"
                         variant="primary"
                         size="md"
-                        disabled={busyId !== null}
+                        disabled={busyId !== null || uninstallBusy !== null}
                         onClick={() => void install(item)}
                       >
                         {busy ? t(language, "workshop.installing") : t(language, "workshop.install")}
@@ -183,9 +261,9 @@ export function WorkshopView({ language, onClose, onInstalled }: WorkshopViewPro
               {notice}
             </p>
           ) : null}
-          {installError ? (
+          {actionError ? (
             <p role="alert" className="mt-2 text-xs text-destructive">
-              {installError}
+              {actionError}
             </p>
           ) : null}
         </div>

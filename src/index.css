@@ -265,6 +265,8 @@
   body,
   #root {
     height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
     background-color: transparent;
   }
 
@@ -425,6 +427,7 @@
 
 /* Frameless glass window shell (Tauri). Transparent body lets Mica/Acrylic show. */
 .furis-window {
+  position: relative;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--glass-border-token, var(--border));

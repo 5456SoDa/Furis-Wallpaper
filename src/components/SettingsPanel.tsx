@@ -37,6 +37,8 @@ interface SettingsPanelProps {
   onRestartDaemon: () => Promise<void>;
   onStopDaemon: () => Promise<void>;
   latestVersion?: string | null;
+  updateInstalling: boolean;
+  onInstallUpdate: () => Promise<void>;
 }
 
 const THEME_OPTIONS: { value: ThemeMode; labelKey: TranslationKey }[] = [
@@ -182,6 +184,8 @@ export function SettingsPanel({
   onRestartDaemon,
   onStopDaemon,
   latestVersion,
+  updateInstalling,
+  onInstallUpdate,
 }: SettingsPanelProps) {
   const language = settings.language;
   const isDark =
@@ -916,17 +920,29 @@ export function SettingsPanel({
               {appVersion ? `v${appVersion}` : "—"}
             </span>
             {latestVersion ? (
-              <button
-                type="button"
-                className="inline-flex min-h-8 items-center text-xs font-medium text-primary-ink hover:underline"
-                onClick={() =>
-                  void openUrl(
-                    "https://github.com/5456SoDa/Furis-Wallpaper/releases",
-                  ).catch(() => undefined)
-                }
-              >
-                {t(language, "settings.updateAvailable", { version: latestVersion })}
-              </button>
+              <>
+                <Button
+                  variant="primary"
+                  size="md"
+                  disabled={updateInstalling}
+                  onClick={() => void onInstallUpdate()}
+                >
+                  {updateInstalling
+                    ? t(language, "update.installing")
+                    : t(language, "update.installNow")}
+                </Button>
+                <button
+                  type="button"
+                  className="inline-flex min-h-8 items-center text-xs font-medium text-primary-ink hover:underline"
+                  onClick={() =>
+                    void openUrl(
+                      "https://github.com/5456SoDa/Furis-Wallpaper/releases",
+                    ).catch(() => undefined)
+                  }
+                >
+                  {t(language, "settings.updateAvailable", { version: latestVersion })}
+                </button>
+              </>
             ) : null}
           </SettingRow>
 

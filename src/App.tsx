@@ -5,6 +5,7 @@ import {
   errorText,
   getPlaylist,
   inspectPackage,
+  installUpdate,
   loadManagerState,
   saveCollectionsCmd,
   saveSettingsCmd,
@@ -92,6 +93,7 @@ function App() {
   const toasts = useToastStore();
   const page = useUiStore((s) => s.page);
   const setPage = useUiStore((s) => s.setPage);
+  const mainRef = useRef<HTMLElement>(null);
   const mobileNavOpen = useUiStore((s) => s.mobileNavOpen);
   const setMobileNavOpen = useUiStore((s) => s.setMobileNavOpen);
   const shortcutsOpen = useUiStore((s) => s.shortcutsOpen);
@@ -99,6 +101,8 @@ function App() {
   const setDetailOpenStore = useUiStore((s) => s.setDetailOpen);
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const updateInstallingRef = useRef(false);
   const [libraryRefresh, setLibraryRefresh] = useState(0);
   const [safeMode, setSafeMode] = useState(false);
 
@@ -277,18 +281,53 @@ function App() {
       // Storage unavailable: fall through and check.
     }
     try {
-      localStorage.setItem(KEY, String(Date.now()));
+      const raw = localStorage.getItem(KEY);
+      const last = raw ? Number(raw) : 0;
+      if (Number.isFinite(last) && Date.now() - last < 86_400_000) return;
     } catch {
-      // Ignore storage failures.
+      // Storage unavailable: fall through and check.
     }
     let cancelled = false;
-    void checkLatestRelease().then((tag) => {
-      if (!cancelled && tag) setLatestVersion(tag);
-    });
+    void checkLatestRelease()
+      .then((tag) => {
+        // Stamp only after the check worked: an offline launch must retry
+        // next time instead of waiting a full day.
+        try {
+          localStorage.setItem(KEY, String(Date.now()));
+        } catch {
+          // Ignore storage failures.
+        }
+        if (!cancelled && tag) setLatestVersion(tag);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [settings.checkForUpdates]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (updateInstallingRef.current) return;
+    updateInstallingRef.current = true;
+    setUpdateInstalling(true);
+    try {
+      const outcome = await installUpdate();
+      toasts.push(
+        "success",
+        outcome.method === "opened"
+          ? t(settingsRef.current.language, "update.opened")
+          : t(settingsRef.current.language, "update.started"),
+      );
+    } catch (err) {
+      toasts.push(
+        "error",
+        t(settingsRef.current.language, "update.installFailed"),
+        errorText(err),
+      );
+    } finally {
+      updateInstallingRef.current = false;
+      setUpdateInstalling(false);
+    }
+  }, [toasts]);
 
   // Mean colour reported by the daemon for the active wallpaper.
   // Web wallpapers report none, so the chosen accent is used instead.
@@ -571,7 +610,12 @@ function App() {
       return;
     }
     let cancelled = false;
+    let inFlight = false;
     const poll = async () => {
+      // Skip while hidden or while the previous call is still out: a slow
+      // daemon must not pile up overlapping polls.
+      if (inFlight || document.hidden) return;
+      inFlight = true;
       try {
         const status = await getPlaylist();
         if (cancelled) return;
@@ -582,6 +626,8 @@ function App() {
         }
       } catch {
         // Daemon went away; the offline banner already explains it.
+      } finally {
+        inFlight = false;
       }
     };
     void poll();
@@ -662,10 +708,17 @@ function App() {
   );
 
   const [displayThumbs, setDisplayThumbs] = useState<Record<string, string>>({});
+  // The effect below only depends on daemon.wallpapers; state read through a
+  // ref stays current so already-loaded thumbs are not fetched again.
+  const displayThumbsRef = useRef<Record<string, string>>({});
+  const thumbTriedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     const paths = Array.from(new Set(daemon.wallpapers.map((r) => (r.id.startsWith("local:") ? r.id.slice(6) : r.id))));
-    const missing = paths.filter((p) => !displayThumbs[p]);
+    const missing = paths.filter(
+      (p) => !displayThumbsRef.current[p] && !thumbTriedRef.current.has(p),
+    );
     if (!missing.length) return;
+    for (const path of missing) thumbTriedRef.current.add(path);
     let cancelled = false;
     void import("./api")
       .then(({ libraryThumbnails }) => libraryThumbnails(missing.slice(0, 48)))
@@ -674,10 +727,14 @@ function App() {
         setDisplayThumbs((prev) => {
           const next = { ...prev };
           for (const row of rows) if (row.preview_data_url) next[row.path] = row.preview_data_url;
+          displayThumbsRef.current = next;
           return next;
         });
       })
-      .catch(() => {});
+      .catch(() => {
+        // Transient failure: allow the next daemon update to retry.
+        for (const path of missing) thumbTriedRef.current.delete(path);
+      });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [daemon.wallpapers]);
@@ -711,6 +768,14 @@ function App() {
   // re-apply it to the daemon shortly after the last change. No DB split.
   const liveTuningTimer = useRef<number | null>(null);
   const audioTimer = useRef<number | null>(null);
+  // A pending tuning/audio apply must not fire into an unmounted view.
+  useEffect(
+    () => () => {
+      if (liveTuningTimer.current !== null) window.clearTimeout(liveTuningTimer.current);
+      if (audioTimer.current !== null) window.clearTimeout(audioTimer.current);
+    },
+    [],
+  );
   const handleUpdateSettings = useCallback(
     (partial: Partial<ManagerSettings>) => {
       const previous = settingsRef.current;
@@ -899,6 +964,10 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [detailOpen]);
 
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [page]);
+
   return (
     <div
       className="studio-ambient furis-window flex h-full flex-col text-foreground"
@@ -963,6 +1032,16 @@ function App() {
             <span className="min-w-0">{t(settings.language, "update.available", { version: latestVersion })}</span>
             <button
               type="button"
+              disabled={updateInstalling}
+              className="inline-flex min-h-8 items-center font-semibold text-primary-ink hover:underline disabled:cursor-wait disabled:opacity-60"
+              onClick={() => void handleInstallUpdate()}
+            >
+              {updateInstalling
+                ? t(settings.language, "update.installing")
+                : t(settings.language, "update.installNow")}
+            </button>
+            <button
+              type="button"
               className="inline-flex min-h-8 items-center font-medium text-primary-ink hover:underline"
               onClick={() => void openUrl("https://github.com/5456SoDa/Furis-Wallpaper/releases").catch(() => undefined)}
             >
@@ -978,7 +1057,7 @@ function App() {
           </div>
         ) : null}
 
-        <main className="scroll-stable min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+        <main ref={mainRef} className="scroll-stable min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
           <div className="mx-auto w-full max-w-[var(--content-max)] px-4 py-5 lg:px-6 lg:py-6">
           {!daemon.loading && (!daemon.running || daemon.error) ? (
             <div className="mb-5">
@@ -1149,6 +1228,8 @@ function App() {
               onRestartDaemon={handleRestartDaemon}
               onStopDaemon={handleStopDaemon}
               latestVersion={latestVersion}
+              updateInstalling={updateInstalling}
+              onInstallUpdate={handleInstallUpdate}
             />
           ) : null}
           </div>
