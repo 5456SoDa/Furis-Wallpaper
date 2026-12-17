@@ -136,8 +136,11 @@ pub fn run() {
     };
 
     app.run(move |app, event| match event {
-        RunEvent::ExitRequested { api, .. } => {
-            if !quitting_for_run.load(Ordering::SeqCst) {
+        RunEvent::ExitRequested { api, code, .. } => {
+            // A programmatic exit (the updater calls app.exit after starting
+            // the installer) carries a code and must go through. Only a
+            // user-requested exit is turned into "stay in the tray".
+            if code.is_none() && !quitting_for_run.load(Ordering::SeqCst) {
                 api.prevent_exit();
             }
         }
@@ -352,8 +355,10 @@ fn install_tray(
     let watch_quitting = Arc::clone(&quitting);
     let watch_safe = Arc::clone(&safe_mode);
     tauri::async_runtime::spawn(async move {
-        let mut crashes: Vec<std::time::Instant> = Vec::new();
-        let mut was_up = false;
+        // Failed health checks in the last minute. A daemon that dies before
+        // ever answering must count too, otherwise Safe Mode never engages
+        // and the watchdog respawns it forever.
+        let mut failures: Vec<std::time::Instant> = Vec::new();
         loop {
             if watch_quitting.load(Ordering::SeqCst) {
                 break;
@@ -366,27 +371,24 @@ fn install_tray(
                 continue;
             }
             if watch_client.ping_exe().await.is_ok() {
-                was_up = true;
+                failures.clear();
                 continue;
             }
-            if was_up || crashes.is_empty() {
-                was_up = false;
-                let now = std::time::Instant::now();
-                crashes.push(now);
-                crashes.retain(|at| now.duration_since(*at) <= std::time::Duration::from_secs(60));
-                if crashes.len() >= 3 {
-                    watch_safe.store(true, Ordering::SeqCst);
-                    let last = last_wallpaper_name();
-                    let _ = safemode::activate(&last);
-                    let restored = restore_original_wallpaper();
-                    tracing::error!(
-                        "safe mode: daemon stopped 3 times in 60 s. Last wallpaper: {last}. Desktop restored: {restored}"
-                    );
-                    continue;
-                }
+            let now = std::time::Instant::now();
+            failures.push(now);
+            failures.retain(|at| now.duration_since(*at) <= std::time::Duration::from_secs(60));
+            if failures.len() >= 3 {
+                watch_safe.store(true, Ordering::SeqCst);
+                let last = last_wallpaper_name();
+                let _ = safemode::activate(&last);
+                let restored = restore_original_wallpaper();
+                tracing::error!(
+                    "safe mode: daemon stopped 3 times in 60 s. Last wallpaper: {last}. Desktop restored: {restored}"
+                );
+                continue;
             }
             match supervisor::ensure_running(&watch_client).await {
-                Ok(()) => was_up = true,
+                Ok(()) => {}
                 Err(err) => tracing::warn!("watchdog restart failed: {err}"),
             }
         }
