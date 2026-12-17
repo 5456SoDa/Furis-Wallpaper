@@ -186,6 +186,10 @@ impl VideoPlayer {
         state.queue.front().cloned()
     }
 
+    /// Return a frame's buffers for reuse. The Linux decoder does not pool
+    /// plane buffers, so this is a no-op kept for a shared API.
+    pub fn recycle(&self, _frame: DecodedVideoFrame) {}
+
     /// Take the first buffered frame and treat it as already shown.
     pub fn warmup(&self) -> Option<DecodedVideoFrame> {
         let mut state = lock(&self.inner.shared);

@@ -2,7 +2,8 @@
 //!
 //! The current-thread runtime owns the pipe accepts, the replies, and the
 //! 16 ms message pump. WASAPI runs on its own thread. Each slot drops its
-//! wgpu surface before its HWND.
+//! wgpu surface and its mpv process before its HWND. Video plays in an
+//! embedded mpv process that draws into the slot window itself.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,11 +20,9 @@ use iris_core::{
     WallpaperConfig, WallpaperSource, WallpaperStatus, PROTOCOL_VERSION,
 };
 use iris_pkg::DecodedTexture;
-use iris_render::{
-    DrawParams, RenderContext, SceneDraw, WallpaperSurface, YuvFrame, YuvMatrix, YuvPlane,
-};
+use iris_render::{DrawParams, RenderContext, SceneDraw, WallpaperSurface};
 use iris_scene::{AudioEngine, ScenePackage, SceneRuntime};
-use iris_video::{GifPlayer, PlaybackOptions, VideoPlayer};
+use iris_video::{FitMode, GifPlayer, PlaybackOptions, VideoPlayer};
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 
@@ -32,8 +31,9 @@ use crate::load::{load_source, prepare_scene};
 use crate::playlist::PlaylistState;
 
 struct Slot {
-    surface: WallpaperSurface,
-    window: DesktopWindow,
+    /// `None` for an mpv video: mpv paints into the window itself, so the
+    /// slot needs no wgpu swapchain.
+    surface: Option<WallpaperSurface>,
     index: u32,
     device_name: String,
     primary: bool,
@@ -49,6 +49,9 @@ struct Slot {
     last_present: Option<Instant>,
     dirty: bool,
     media_origin: Option<Instant>,
+    /// Declared last so it drops after `surface` and after `asset` (the mpv
+    /// process quits before the window it draws into goes away).
+    window: DesktopWindow,
 }
 
 struct MediaClock {
@@ -116,18 +119,12 @@ enum Asset {
 }
 
 struct VideoAsset {
-    /// `None` while the slot is in deep sleep: the decoder, its thread, and
-    /// its frame ring are gone, and the last frame stays on screen.
+    /// The embedded mpv process. Opened in `create_slot` once the wallpaper
+    /// window exists, because mpv draws into that window's HWND.
     player: Option<VideoPlayer>,
-    last_shown_pts: Option<f64>,
-    // path + options kept so each monitor opens its own decoder (own ring)
+    // Path and options stay so each monitor opens its own mpv process.
     path: PathBuf,
     options: PlaybackOptions,
-    clock: MediaClock,
-    image_width: u32,
-    image_height: u32,
-    /// When the slot was paused, for the deep-sleep timer.
-    paused_at: Option<Instant>,
 }
 
 struct App {
@@ -160,6 +157,8 @@ struct App {
     mouse_last: Option<((i32, i32), [bool; 3])>,
     /// Last EcoQoS request, so the loop only calls Windows on a change.
     eco_qos: Option<bool>,
+    /// WASAPI loopback capture, started only while a wallpaper uses audio.
+    audio: Option<Loopback>,
 }
 
 /// A saved wallpaper that is tried again until the desktop can show it.
@@ -173,9 +172,6 @@ struct PendingRestore {
 const RESTORE_INTERVAL: Duration = Duration::from_secs(1);
 const RESTORE_ATTEMPTS: u32 = 60;
 /// The lock probe opens the input desktop, so it runs once a second, not a frame.
-/// Paused videos drop their decoder after this long.
-const DEEP_SLEEP_AFTER: Duration = Duration::from_secs(60);
-
 const LOCK_PROBE_INTERVAL: Duration = Duration::from_millis(1000);
 
 struct Pending {
@@ -216,8 +212,6 @@ async fn serve_async(
     pause_on_game: bool,
     restore_wallpaper: bool,
 ) -> Result<(), Error> {
-    let engine = AudioEngine::shared();
-    let _loopback = Loopback::start(move |samples, rate| engine.push_loopback(samples, rate));
     let message_window = match DesktopWindow::message_window() {
         Ok(window) => Some(window),
         Err(err) => {
@@ -256,6 +250,7 @@ async fn serve_async(
         missing_retries: 0,
         mouse_last: None,
         eco_qos: None,
+        audio: None,
     };
     app.sync_outputs();
     tracing::info!("listening on {name}");
@@ -366,9 +361,10 @@ impl App {
     ///
     /// A playing scene or web wallpaper needs 16 ms. A still image is drawn
     /// once, and a slot that still needs its first frame waits for nothing.
-    /// Otherwise the loop polls 5 times a second, which is enough to notice a
-    /// display change or an Explorer restart without waking the CPU 60 times
-    /// a second.
+    /// A video is driven by mpv's own render loop, so the daemon stays on
+    /// the idle period while a video plays. Otherwise the loop polls twice a
+    /// second, which is enough to notice a display change or an Explorer
+    /// restart without waking the CPU 60 times a second.
     fn frame_period(&self) -> Duration {
         let on_battery = self.telemetry.snapshot().on_battery;
         let mut animating = false;
@@ -377,10 +373,9 @@ impl App {
             if slot.state != RunState::Playing {
                 continue;
             }
-            if !matches!(
-                slot.asset,
-                Asset::Scene(_) | Asset::Video(_) | Asset::Gif(_)
-            ) {
+            // Video is drawn by mpv on its own frame clock, so only scenes
+            // and GIFs need the daemon to wake for each frame.
+            if !matches!(slot.asset, Asset::Scene(_) | Asset::Gif(_)) {
                 continue;
             }
             animating = true;
@@ -492,10 +487,10 @@ impl App {
     }
 
     fn tick(&mut self) {
+        self.audio_step();
         self.playlist_step();
         self.restore_step();
         self.missing_slot_step();
-        self.deep_sleep_step();
         self.eco_qos_step();
         match pump_messages() {
             PumpEvent::DisplayChange => self.hotplug(),
@@ -605,36 +600,6 @@ impl App {
         }
     }
 
-    /// Drop decoders that have been paused for a while.
-    ///
-    /// A paused video keeps its decoder thread, its Media Foundation buffers,
-    /// and its frame ring alive. After a minute that is pure waste: the last
-    /// frame is already on screen. Dropping the player returns the memory and
-    /// `resume_media` opens a fresh decoder.
-    fn deep_sleep_step(&mut self) {
-        for slot in self.slots.values_mut() {
-            if slot.state != RunState::Paused {
-                continue;
-            }
-            let Asset::Video(video) = &mut slot.asset else {
-                continue;
-            };
-            if video.player.is_none() {
-                continue;
-            }
-            let paused_for = video.paused_at.map(|at| at.elapsed()).unwrap_or_default();
-            if paused_for < DEEP_SLEEP_AFTER {
-                continue;
-            }
-            tracing::info!(
-                "video deep sleep on {} after {} s paused",
-                slot.device_name,
-                paused_for.as_secs()
-            );
-            video.player = None;
-        }
-    }
-
     /// Ask Windows for EcoQoS while nothing plays, and take it back while a
     /// wallpaper needs the CPU. The state only changes on a transition.
     fn eco_qos_step(&mut self) {
@@ -707,6 +672,26 @@ impl App {
         self.locked_now
     }
 
+    /// Start loopback capture and the FFT thread only while a playing
+    /// wallpaper needs audio, and stop both when none does.
+    fn audio_step(&mut self) {
+        let wanted = self.slots.values().any(|slot| {
+            slot.state == RunState::Playing && matches!(&slot.asset, Asset::Scene(_))
+        }) || self
+            .webs
+            .values()
+            .any(|slot| slot.state == RunState::Playing && slot.config.audio_reactive);
+        if wanted && self.audio.is_none() {
+            let engine = AudioEngine::shared();
+            engine.set_active(true);
+            self.audio =
+                Some(Loopback::start(move |samples, rate| engine.push_loopback(samples, rate)));
+        } else if !wanted && self.audio.is_some() {
+            self.audio = None;
+            iris_scene::set_audio_active(false);
+        }
+    }
+
     fn apply_context(&mut self) {
         // A locked screen or a suspended machine is not visible, so every
         // wallpaper sleeps unconditionally. A fullscreen or fully occluded
@@ -777,10 +762,8 @@ impl App {
     /// suspended; rebasing keeps the paused point after the sleep span.
     fn rebase_clocks(&mut self) {
         for slot in self.slots.values_mut() {
-            match &mut slot.asset {
-                Asset::Video(video) => video.clock.rebase(),
-                Asset::Gif(gif) => gif.clock.rebase(),
-                Asset::Still(_) | Asset::Scene(_) => {}
+            if let Asset::Gif(gif) = &mut slot.asset {
+                gif.clock.rebase();
             }
             slot.media_origin = None;
             slot.last_present = None;
@@ -867,7 +850,7 @@ impl App {
         if !playing {
             return;
         }
-        let audio = iris_scene::AudioEngine::shared().snapshot();
+        let audio = iris_scene::snapshot_current();
         let telemetry = self.telemetry.snapshot();
         let mask = self.mouse_buttons_mask();
         // local pointer per web slot
@@ -949,8 +932,12 @@ impl App {
                 {
                     tracing::warn!("resize {}: {err}", monitor.device_name);
                 }
+                let Some(surface) = slot.surface.as_mut() else {
+                    // mpv follows its parent window size by itself.
+                    continue;
+                };
                 let (rw, rh) = render_size(&slot.config, monitor);
-                if let Err(err) = slot.surface.resize(rw, rh) {
+                if let Err(err) = surface.resize(rw, rh) {
                     slot.state = RunState::Failed;
                     slot.message = Some(err.to_string());
                 } else {
@@ -1360,6 +1347,34 @@ impl App {
         let window =
             DesktopWindow::open(monitor.x, monitor.y, monitor.width_px, monitor.height_px)?;
         window.attach_desktop()?;
+        if matches!(asset, Asset::Video(_)) {
+            let mut asset = asset;
+            if let Err(err) = start_video(&mut asset, &window, config.scale) {
+                drop(window);
+                return Err(err);
+            }
+            let slot = Slot {
+                surface: None,
+                index: monitor.index,
+                device_name: monitor.device_name.clone(),
+                primary: monitor.primary,
+                config: config.clone(),
+                asset,
+                fit,
+                state: RunState::Playing,
+                message: None,
+                accent_hex: None,
+                user_paused: false,
+                auto_paused: false,
+                elapsed: 0.0,
+                last_present: None,
+                dirty: false,
+                media_origin: None,
+                window,
+            };
+            self.slots.insert(monitor.device_name.clone(), slot);
+            return Ok(());
+        }
         let native = window.handle();
         let (width, height) = render_size(config, monitor);
         let opened = if let Some(gpu) = &self.gpu {
@@ -1388,8 +1403,7 @@ impl App {
         }
         let accent_hex = asset_accent_hex(&asset);
         let mut slot = Slot {
-            surface,
-            window,
+            surface: Some(surface),
             index: monitor.index,
             device_name: monitor.device_name.clone(),
             primary: monitor.primary,
@@ -1405,6 +1419,7 @@ impl App {
             last_present: None,
             dirty: true,
             media_origin: None,
+            window,
         };
         let on_battery = self.telemetry.snapshot().on_battery;
         let telemetry = crate::policy::telemetry_frame(&self.telemetry);
@@ -1423,6 +1438,22 @@ impl App {
         asset: Asset,
         fit: iris_render::Fit,
     ) -> Result<(), Error> {
+        let Some(existing) = self.slots.get(&monitor.device_name) else {
+            return Err(Error::InvalidTarget(format!(
+                "output {} disappeared",
+                monitor.device_name
+            )));
+        };
+        // Video slots have no wgpu swapchain (mpv draws into the window), so
+        // a change to or from video rebuilds the slot instead of swapping
+        // assets on one window.
+        if matches!(asset, Asset::Video(_)) || existing.surface.is_none() {
+            self.slots.remove(&monitor.device_name);
+            if self.slots.is_empty() {
+                self.gpu = None;
+            }
+            return self.create_slot(monitor, config, asset, fit);
+        }
         let pointer = self.pointer;
         let on_battery = self.telemetry.snapshot().on_battery;
         let telemetry = crate::policy::telemetry_frame(&self.telemetry);
@@ -1435,8 +1466,11 @@ impl App {
         slot.window
             .move_to(monitor.x, monitor.y, monitor.width_px, monitor.height_px)?;
         let (rw, rh) = render_size(config, monitor);
-        slot.surface.resize(rw, rh)?;
-        upload_asset(&mut slot.surface, &asset)?;
+        let Some(surface) = slot.surface.as_mut() else {
+            return Err(Error::Load("video slot has no surface".to_owned()));
+        };
+        surface.resize(rw, rh)?;
+        upload_asset(surface, &asset)?;
         slot.config = config.clone();
         slot.accent_hex = asset_accent_hex(&asset);
         slot.asset = asset;
@@ -1562,9 +1596,39 @@ impl App {
                 }
                 let gain =
                     crate::policy::effective_gain(slot.config.playback.muted, slot.config.volume);
+                // A muted wallpaper opens mpv with no audio device, so a later
+                // unmute has to restart the player once to get sound.
+                let mut restart_video = false;
                 if let Asset::Video(video) = &mut slot.asset {
                     if let Some(player) = &video.player {
-                        player.set_volume(gain);
+                        if gain > 0.0 && (video.options.muted || video.options.volume <= 0.0) {
+                            restart_video = true;
+                        } else {
+                            player.set_volume(gain);
+                        }
+                    }
+                }
+                if restart_video {
+                    let muted_now = slot.config.playback.muted;
+                    let volume_now = slot.config.volume;
+                    let scale = slot.config.scale;
+                    if let Asset::Video(video) = &mut slot.asset {
+                        video.options.muted = muted_now;
+                        video.options.volume = volume_now;
+                        video.player = None;
+                    }
+                    let paused = slot.state != RunState::Playing;
+                    match start_video(&mut slot.asset, &slot.window, scale) {
+                        Ok(()) => {
+                            if paused {
+                                if let Asset::Video(video) = &slot.asset {
+                                    if let Some(player) = &video.player {
+                                        player.set_paused(true);
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => tracing::warn!("restart mpv for audio: {err}"),
                     }
                 }
             }
@@ -1657,12 +1721,8 @@ impl App {
 fn pause_media(asset: &mut Asset) {
     match asset {
         Asset::Video(video) => {
-            video.clock.pause();
             if let Some(player) = &video.player {
                 player.set_paused(true);
-            }
-            if video.paused_at.is_none() {
-                video.paused_at = Some(Instant::now());
             }
         }
         Asset::Gif(gif) => gif.clock.pause(),
@@ -1673,23 +1733,6 @@ fn pause_media(asset: &mut Asset) {
 fn resume_media(asset: &mut Asset) {
     match asset {
         Asset::Video(video) => {
-            video.paused_at = None;
-            // Deep sleep dropped the decoder. Open a fresh one; the picture
-            // on screen stays until the first new frame arrives.
-            if video.player.is_none() {
-                match VideoPlayer::open(&video.path, video.options) {
-                    Ok(player) => {
-                        video.player = Some(player);
-                        video.clock = MediaClock::new(video.clock.rate);
-                        video.last_shown_pts = None;
-                    }
-                    Err(err) => {
-                        tracing::warn!("resume {}: {err}", video.path.display());
-                        return;
-                    }
-                }
-            }
-            video.clock.resume();
             if let Some(player) = &video.player {
                 player.set_paused(false);
             }
@@ -1712,6 +1755,10 @@ fn present(
     if slot.state != RunState::Playing {
         return;
     }
+    // mpv video paints into the window itself and paces its own frames.
+    let Some(surface) = slot.surface.as_mut() else {
+        return;
+    };
     if on_battery && slot.config.battery_static && !slot.dirty {
         return;
     }
@@ -1727,11 +1774,6 @@ fn present(
         }
     }
     let cap = crate::policy::effective_fps(&slot.config, on_battery);
-    if let Asset::Video(video) = &slot.asset {
-        if let Some(player) = &video.player {
-            player.set_fps_cap(cap);
-        }
-    }
     if crate::policy::under_cap(slot.last_present, cap) {
         return;
     }
@@ -1748,7 +1790,7 @@ fn present(
     } * slot.config.playback.rate;
     let elapsed = slot.elapsed;
     let fit = slot.fit;
-    let (width, height) = slot.surface.size();
+    let (width, height) = surface.size();
     let viewport = [width as f32, height as f32];
     let prepared = match &mut slot.asset {
         Asset::Still(texture) => Prep::Still {
@@ -1756,49 +1798,13 @@ fn present(
             image_height: texture.height,
         },
         Asset::Scene(scene) => Prep::Scene(scene.runtime.tick(delta, pointer, viewport, elapsed)),
-        Asset::Video(video) => {
-            let Some(player) = video.player.as_ref() else {
-                return;
-            };
-            let media = video.clock.seconds();
-            player.note_media_time(media);
-            match player.take_due(media) {
-                Some(frame) => {
-                    if let Err(err) = slot.surface.upload_video(&yuv_of(&frame)) {
-                        slot.state = RunState::Failed;
-                        slot.message = Some(err.to_string());
-                    }
-                    video.last_shown_pts = Some(frame.pts);
-                    Prep::Still {
-                        image_width: frame.width,
-                        image_height: frame.height,
-                    }
-                }
-                None => {
-                    if !slot.dirty {
-                        if let Some(_pts) = video.last_shown_pts {
-                            // No new frame due: skip the redraw entirely.
-                            // The last texture stays on screen; present mode
-                            // Fifo keeps it visible without a redraw.
-                            return;
-                        }
-                    }
-                    Prep::Still {
-                        image_width: video.image_width,
-                        image_height: video.image_height,
-                    }
-                }
-            }
-        }
+        Asset::Video(_) => return,
         Asset::Gif(gif) => {
             let media = gif.clock.seconds();
             let index = gif.player.index_at(media);
             if index != gif.shown_index || slot.dirty {
                 let frame = gif.player.frame_at(media);
-                if let Err(err) = slot
-                    .surface
-                    .upload_rgba(frame.width, frame.height, &frame.rgba)
-                {
+                if let Err(err) = surface.upload_rgba(frame.width, frame.height, &frame.rgba) {
                     slot.state = RunState::Failed;
                     slot.message = Some(err.to_string());
                 }
@@ -1815,7 +1821,7 @@ fn present(
         Prep::Still {
             image_width,
             image_height,
-        } => slot.surface.draw(DrawParams {
+        } => surface.draw(DrawParams {
             time: elapsed + delta,
             delta_time: delta,
             fit,
@@ -1835,7 +1841,7 @@ fn present(
                 spans: &tick.spans,
                 telemetry,
             };
-            slot.surface.draw_scene(&draw)
+            surface.draw_scene(&draw)
         }
     };
     match drawn {
@@ -1876,6 +1882,26 @@ fn is_gif(path: &std::path::Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
 }
 
+/// Open the slot's mpv process into its wallpaper window and apply fit.
+fn start_video(asset: &mut Asset, window: &DesktopWindow, scale: ScaleMode) -> Result<(), Error> {
+    let Asset::Video(video) = asset else {
+        return Ok(());
+    };
+    let player = VideoPlayer::open(&video.path, video.options, window.hwnd())?;
+    player.set_fit(fit_mode(scale));
+    video.player = Some(player);
+    Ok(())
+}
+
+fn fit_mode(mode: ScaleMode) -> FitMode {
+    match mode {
+        ScaleMode::Fill => FitMode::Fill,
+        ScaleMode::Fit => FitMode::Fit,
+        ScaleMode::Stretch => FitMode::Stretch,
+        ScaleMode::Center => FitMode::Center,
+    }
+}
+
 fn playback_of(config: &WallpaperConfig, decode_size: Option<(u32, u32)>) -> PlaybackOptions {
     PlaybackOptions {
         looping: config.playback.looping,
@@ -1911,11 +1937,8 @@ fn asset_accent_hex(asset: &Asset) -> Option<String> {
             let frame = gif.player.frame_at(0.0);
             crate::load::average_rgba_hex(frame.width, frame.height, &frame.rgba)
         }
-        Asset::Video(video) => video
-            .player
-            .as_ref()
-            .and_then(|player| player.peek_frame())
-            .and_then(|frame| crate::load::average_frame_hex(&frame)),
+        // mpv keeps its frames on the GPU; there is no picture to sample.
+        Asset::Video(_) => None,
         Asset::Scene(scene) => scene
             .package
             .images
@@ -1928,17 +1951,12 @@ fn load_asset(config: &WallpaperConfig, decode_size: Option<(u32, u32)>) -> Resu
     let options = playback_of(config, decode_size);
     match &config.source {
         WallpaperSource::Video { path } => {
-            let player = VideoPlayer::open(path, options)?;
-            let info = player.info();
+            // mpv needs the wallpaper window, so the player opens in
+            // `create_slot`; the asset only carries the path and options.
             return Ok(Asset::Video(VideoAsset {
-                player: Some(player),
-                last_shown_pts: None,
+                player: None,
                 path: path.clone(),
                 options,
-                clock: MediaClock::new(config.playback.rate),
-                image_width: info.width.max(1),
-                image_height: info.height.max(1),
-                paused_at: None,
             }));
         }
         WallpaperSource::Image { path } if is_gif(path) => {
@@ -1974,24 +1992,12 @@ fn clone_asset(asset: &Asset) -> Asset {
             })
         }
         Asset::Video(video) => {
-            // One ring per slot: each monitor opens its own decoder for the
-            // same file so slots never steal each other's frames. On some
-            // platforms VideoPlayer has no independent clone, so if opening
-            // the second decoder fails the clone falls back to a shared
-            // player only when the type supports it; here it is infallible
-            // because open errors surface as a replacement error upstream.
-            let player = VideoPlayer::open(&video.path, video.options)
-                .ok()
-                .or_else(|| video.player.clone());
+            // One mpv process per slot: each monitor opens its own player for
+            // the same file in `create_slot`.
             Asset::Video(VideoAsset {
-                player,
-                last_shown_pts: None,
+                player: None,
                 path: video.path.clone(),
                 options: video.options,
-                clock: MediaClock::new(video.clock.rate),
-                image_width: video.image_width,
-                image_height: video.image_height,
-                paused_at: None,
             })
         }
         Asset::Gif(gif) => Asset::Gif(GifAsset {
@@ -2014,52 +2020,14 @@ fn upload_asset(surface: &mut WallpaperSurface, asset: &Asset) -> Result<(), Err
                 .collect::<Vec<_>>();
             surface.upload_scene_images(&images).map_err(Error::from)
         }
-        Asset::Video(video) => {
-            let frame = video
-                .player
-                .as_ref()
-                .and_then(|player| player.warmup())
-                .ok_or_else(|| Error::Load("video produced no frame".to_owned()))?;
-            surface.upload_video(&yuv_of(&frame)).map_err(Error::from)
-        }
+        // mpv draws into the window; nothing is uploaded to the surface.
+        Asset::Video(_) => Ok(()),
         Asset::Gif(gif) => {
             let frame = gif.player.frame_at(0.0);
             surface
                 .upload_rgba(frame.width, frame.height, &frame.rgba)
                 .map_err(Error::from)
         }
-    }
-}
-
-fn yuv_of(frame: &iris_video::DecodedVideoFrame) -> YuvFrame<'_> {
-    match &frame.picture {
-        iris_video::Picture::Yuv420 { y, u, v, matrix } => YuvFrame::Yuv420 {
-            y: borrowed_plane(y),
-            u: borrowed_plane(u),
-            v: borrowed_plane(v),
-            matrix: mapped_matrix(*matrix),
-        },
-        iris_video::Picture::Nv12 { y, uv, matrix } => YuvFrame::Nv12 {
-            y: borrowed_plane(y),
-            uv: borrowed_plane(uv),
-            matrix: mapped_matrix(*matrix),
-        },
-    }
-}
-
-fn borrowed_plane(plane: &iris_video::Plane) -> YuvPlane<'_> {
-    YuvPlane {
-        width: plane.width,
-        height: plane.height,
-        stride: plane.stride,
-        data: &plane.bytes,
-    }
-}
-
-fn mapped_matrix(matrix: iris_video::Matrix) -> YuvMatrix {
-    match matrix {
-        iris_video::Matrix::Bt601 => YuvMatrix::Bt601,
-        iris_video::Matrix::Bt709 => YuvMatrix::Bt709,
     }
 }
 

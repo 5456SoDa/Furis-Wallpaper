@@ -134,8 +134,6 @@ pub(crate) fn drive(slot: &mut WebSlot, audio: &AudioFftData, telemetry: &Teleme
     slot.instance.set_fps_cap(cap);
     if slot.config.audio_reactive {
         slot.instance.push_audio(&audio.bands_16, &audio.bands_64);
-    } else {
-        slot.instance.push_audio(&[0.0; 16], &[0.0; 64]);
     }
     slot.instance.push_telemetry(telemetry);
 }

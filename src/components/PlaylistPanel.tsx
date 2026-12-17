@@ -56,6 +56,49 @@ function formatCountdown(seconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+/** Seconds input that keeps a draft while typing and clamps on leave. */
+function SecondsField({
+  value,
+  language,
+  onCommit,
+}: {
+  value: number;
+  language: ManagerSettings["language"];
+  onCommit: (seconds: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+  const commit = () => {
+    const parsed = Number.parseInt(draft, 10);
+    const seconds = Number.isFinite(parsed) && parsed >= 5 ? Math.min(parsed, 86_400) : value;
+    if (seconds !== value) onCommit(seconds);
+    setDraft(String(seconds));
+  };
+  return (
+    <div className="mt-2 w-24">
+      <Field id="playlist-seconds" label={t(language, "playlist.seconds")}>
+        <input
+          id="playlist-seconds"
+          aria-label={t(language, "playlist.seconds")}
+          inputMode="numeric"
+          value={draft}
+          onChange={(event) => setDraft(event.currentTarget.value.replace(/[^\d]/g, ""))}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+          }}
+          className="h-8 w-full rounded-[var(--radius-sm)] border border-border bg-input px-2.5 font-mono text-xs tabular-nums text-foreground"
+        />
+      </Field>
+    </div>
+  );
+}
+
 export function PlaylistPanel({
   settings,
   current,
@@ -402,26 +445,16 @@ export function PlaylistPanel({
                 />
               </div>
               {isCustomInterval ? (
-                <div className="mt-2 w-24">
-                  <Field id="playlist-seconds" label={t(language, "playlist.seconds")}>
-                    <input
-                      id="playlist-seconds"
-                      aria-label={t(language, "playlist.seconds")}
-                      inputMode="numeric"
-                      min={5}
-                      value={settings.playlistSeconds}
-                      onChange={(event) => {
-                        const parsed = Number(event.currentTarget.value);
-                        const seconds = Number.isFinite(parsed) && parsed >= 5 ? Math.floor(parsed) : 5;
-                        patch({
-                          playlistSeconds: seconds,
-                          playlistMinutes: Math.max(1, Math.round(seconds / 60)),
-                        });
-                      }}
-                      className="h-8 w-full rounded-[var(--radius-sm)] border border-border bg-input px-2.5 font-mono text-xs tabular-nums text-foreground"
-                    />
-                  </Field>
-                </div>
+                <SecondsField
+                  value={settings.playlistSeconds}
+                  language={language}
+                  onCommit={(seconds) =>
+                    patch({
+                      playlistSeconds: seconds,
+                      playlistMinutes: Math.max(1, Math.round(seconds / 60)),
+                    })
+                  }
+                />
               ) : null}
             </div>
 

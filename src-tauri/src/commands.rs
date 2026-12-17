@@ -167,6 +167,21 @@ pub async fn set_paused_command(
     result.map_err(|err| err.to_string())
 }
 
+/// Change mute or volume of the playing wallpapers without reloading them.
+#[tauri::command]
+pub async fn set_audio_command(
+    client: State<'_, DaemonClient>,
+    target: MonitorTarget,
+    muted: Option<bool>,
+    volume: Option<f32>,
+) -> Result<(), String> {
+    let client = owned(&client);
+    client
+        .set_audio(Some(target), muted, volume)
+        .await
+        .map_err(|err| err.to_string())
+}
+
 /// Replace the daemon rotation list. Paths are made absolute first.
 #[tauri::command]
 pub async fn set_playlist_command(

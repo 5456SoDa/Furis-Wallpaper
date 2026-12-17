@@ -23,8 +23,6 @@ export interface ManagerSettings {
   muted: boolean;
   looping: boolean;
   rate: number;
-  fpsCap: string;
-  batteryFps: string;
   /** 0.5–1.0 render fraction. The window covers the output. */
   renderScale: number;
   /** On battery keep the last frame instead of lowering the frame rate. */
@@ -174,8 +172,6 @@ export const defaultSettings: ManagerSettings = {
   muted: false,
   looping: true,
   rate: 1,
-  fpsCap: "60",
-  batteryFps: "15",
   renderScale: 1,
   batteryStatic: false,
   gpuPreference: "auto",
@@ -277,12 +273,6 @@ export function sanitizeSettings(parsed: unknown): ManagerSettings {
   if (looping !== undefined) next.looping = looping;
   const rate = num("rate");
   if (rate !== undefined && rate > 0 && rate <= 8) next.rate = rate;
-  const fpsCap = str("fpsCap");
-  if (fpsCap !== undefined && (fpsCap === "" || /^\d+$/.test(fpsCap))) next.fpsCap = fpsCap;
-  const batteryFps = str("batteryFps");
-  if (batteryFps !== undefined && (batteryFps === "" || /^\d+$/.test(batteryFps))) {
-    next.batteryFps = batteryFps;
-  }
   const renderScale = num("renderScale");
   if (renderScale !== undefined && renderScale >= 0.5 && renderScale <= 1) {
     next.renderScale = renderScale;

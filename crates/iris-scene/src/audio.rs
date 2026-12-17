@@ -5,7 +5,8 @@
 //! that snapshot and does not take the capture lock.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -43,16 +44,23 @@ struct Capture {
     rate: u32,
 }
 
+struct SharedAudio {
+    capture: Mutex<Capture>,
+    wake: Condvar,
+    active: AtomicBool,
+}
+
+static ENGINE: OnceLock<AudioEngine> = OnceLock::new();
+
 /// Process-wide spectrum. The first call starts capture when a device exists.
 pub struct AudioEngine {
     latest: Arc<ArcSwap<AudioFftData>>,
-    capture: Arc<Mutex<Capture>>,
+    shared: Arc<SharedAudio>,
 }
 
 impl AudioEngine {
     /// Shared engine. A missing input device leaves the spectrum at zero.
     pub fn shared() -> &'static AudioEngine {
-        static ENGINE: OnceLock<AudioEngine> = OnceLock::new();
         ENGINE.get_or_init(AudioEngine::start)
     }
 
@@ -61,9 +69,30 @@ impl AudioEngine {
         **self.latest.load()
     }
 
+    /// Pause or resume the FFT thread. When no wallpaper uses audio the
+    /// thread sleeps with no timeout instead of waking every 16 ms.
+    pub fn set_active(&self, active: bool) {
+        if self.shared.active.swap(active, Ordering::Relaxed) == active {
+            return;
+        }
+        if !active {
+            let mut guard = self
+                .shared
+                .capture
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.samples.clear();
+            self.latest.store(Arc::new(AudioFftData::default()));
+        }
+        self.shared.wake.notify_all();
+    }
+
     /// Push mono loopback samples. Windows WASAPI calls this; cpal is not opened there.
     pub fn push_loopback(&self, samples: &[f32], rate: u32) {
-        let Ok(mut guard) = self.capture.lock() else {
+        if !self.shared.active.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(mut guard) = self.shared.capture.lock() else {
             return;
         };
         if rate > 0 {
@@ -74,25 +103,48 @@ impl AudioEngine {
 
     fn start() -> Self {
         let latest = Arc::new(ArcSwap::from_pointee(AudioFftData::default()));
-        let capture = Arc::new(Mutex::new(Capture {
-            samples: VecDeque::with_capacity(RING_CAP),
-            rate: 48_000,
-        }));
+        let shared = Arc::new(SharedAudio {
+            capture: Mutex::new(Capture {
+                samples: VecDeque::with_capacity(RING_CAP),
+                rate: 48_000,
+            }),
+            wake: Condvar::new(),
+            active: AtomicBool::new(true),
+        });
         #[cfg(not(windows))]
-        if let Some(stream) = open_capture(Arc::clone(&capture)) {
+        if let Some(stream) = open_capture(Arc::clone(&shared)) {
             // The capture callback owns the ring. The stream has to outlive
             // this function, and `cpal::Stream` is not `Sync`, so it cannot
             // sit in the process-wide engine.
             std::mem::forget(stream);
         }
         let fft_latest = Arc::clone(&latest);
-        let fft_capture = Arc::clone(&capture);
+        let fft_shared = Arc::clone(&shared);
         thread::Builder::new()
             .name("iris-fft".to_owned())
-            .spawn(move || fft_loop(fft_capture, fft_latest))
+            .spawn(move || fft_loop(fft_shared, fft_latest))
             .ok();
-        Self { latest, capture }
+        Self { latest, shared }
     }
+}
+
+/// Latest spectrum when the engine is running, otherwise all zeros.
+/// Does not start the engine or its thread.
+pub fn snapshot_current() -> AudioFftData {
+    ENGINE.get().map(|engine| engine.snapshot()).unwrap_or_default()
+}
+
+/// Pause or resume the FFT thread when the engine was started. No effect
+/// before the first [`AudioEngine::shared`] call.
+pub fn set_audio_active(active: bool) {
+    if let Some(engine) = ENGINE.get() {
+        engine.set_active(active);
+    }
+}
+
+/// True once the engine was started.
+pub fn audio_started() -> bool {
+    ENGINE.get().is_some()
 }
 
 /// Protocol generation, so this crate's dependency on `iris-core` stays real.
@@ -101,7 +153,7 @@ pub fn engine_protocol() -> u32 {
 }
 
 #[cfg(not(windows))]
-fn open_capture(capture: Arc<Mutex<Capture>>) -> Option<cpal::Stream> {
+fn open_capture(shared: Arc<SharedAudio>) -> Option<cpal::Stream> {
     let host = cpal::default_host();
     let device = monitor_device(&host).or_else(|| host.default_input_device())?;
     let supported = device.default_input_config().ok()?;
@@ -114,14 +166,14 @@ fn open_capture(capture: Arc<Mutex<Capture>>) -> Option<cpal::Stream> {
     }
     let channels = supported.channels().max(1);
     let rate = supported.sample_rate().0;
-    if let Ok(mut guard) = capture.lock() {
+    if let Ok(mut guard) = shared.capture.lock() {
         guard.rate = rate;
     }
     let config: cpal::StreamConfig = supported.into();
     let stream = device
         .build_input_stream(
             &config,
-            move |data: &[f32], _| push_samples(&capture, data, channels),
+            move |data: &[f32], _| push_samples(&shared, data, channels),
             |err| tracing::warn!("audio capture: {err}"),
             None,
         )
@@ -143,8 +195,11 @@ fn monitor_device(host: &cpal::Host) -> Option<cpal::Device> {
 }
 
 #[cfg(not(windows))]
-fn push_samples(capture: &Mutex<Capture>, data: &[f32], channels: u16) {
-    let Ok(mut guard) = capture.try_lock() else {
+fn push_samples(shared: &SharedAudio, data: &[f32], channels: u16) {
+    if !shared.active.load(Ordering::Relaxed) {
+        return;
+    }
+    let Ok(mut guard) = shared.capture.try_lock() else {
         return;
     };
     let step = usize::from(channels.max(1));
@@ -167,30 +222,51 @@ fn push_mono(guard: &mut Capture, samples: &[f32]) {
     }
 }
 
-fn fft_loop(capture: Arc<Mutex<Capture>>, latest: Arc<ArcSwap<AudioFftData>>) {
+fn fft_loop(shared: Arc<SharedAudio>, latest: Arc<ArcSwap<AudioFftData>>) {
     let mut previous = AudioFftData::default();
     let mut planner = FftPlanner::<f32>::new();
     let fft = planner.plan_fft_forward(FFT_LEN);
     let mut scratch = vec![Complex::new(0.0, 0.0); FFT_LEN];
     loop {
-        thread::sleep(Duration::from_millis(16));
         let (rate, window) = {
-            let Ok(guard) = capture.lock() else {
-                continue;
+            let mut guard = shared
+                .capture
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let (rate, window) = loop {
+                if !shared.active.load(Ordering::Relaxed) {
+                    // Idle: sleep with no timeout until set_active(true).
+                    guard = shared
+                        .wake
+                        .wait(guard)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    continue;
+                }
+                if guard.samples.len() < FFT_LEN {
+                    let (next, _) = shared
+                        .wake
+                        .wait_timeout(guard, Duration::from_millis(16))
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    guard = next;
+                    continue;
+                }
+                let mut window = [0.0f32; FFT_LEN];
+                let start = guard.samples.len() - FFT_LEN;
+                for (index, sample) in guard.samples.iter().skip(start).take(FFT_LEN).enumerate() {
+                    window[index] = *sample;
+                }
+                break (guard.rate.max(1), window);
             };
-            if guard.samples.len() < FFT_LEN {
-                continue;
-            }
-            let mut window = [0.0f32; FFT_LEN];
-            let start = guard.samples.len() - FFT_LEN;
-            for (index, sample) in guard.samples.iter().skip(start).take(FFT_LEN).enumerate() {
-                window[index] = *sample;
-            }
-            (guard.rate.max(1), window)
+            (rate, window)
         };
         let measured = bands_with_fft(&window, rate, fft.as_ref(), &mut scratch);
         previous = smooth_spectrum(&previous, &measured);
         latest.store(Arc::new(previous));
+        // Pace at the display rate while active. An inactive engine waits on
+        // the condvar at the top of the next pass with no timeout.
+        if shared.active.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(16));
+        }
     }
 }
 

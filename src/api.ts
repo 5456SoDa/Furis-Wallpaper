@@ -50,6 +50,14 @@ export function setPaused(target: MonitorTarget, paused: boolean): Promise<void>
   return invoke("set_paused_command", { target, paused });
 }
 
+export function setAudio(
+  target: MonitorTarget,
+  muted: boolean | null,
+  volume: number | null,
+): Promise<void> {
+  return invoke("set_audio_command", { target, muted, volume });
+}
+
 export function setPointer(x: number, y: number): Promise<void> {
   return invoke("set_pointer_command", { x, y });
 }

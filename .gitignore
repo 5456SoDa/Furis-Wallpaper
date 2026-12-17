@@ -18,6 +18,9 @@ dist-ssr
 # Sidecar binaries copied by `bun run sidecar` before a bundle.
 /src-tauri/binaries/
 
+# mpv player downloaded by `bun run mpv` before a Windows bundle.
+/src-tauri/resources/mpv/
+
 # Local FFmpeg/ALSA headers used to link the system libraries. Not source.
 /.sysdeps/
 

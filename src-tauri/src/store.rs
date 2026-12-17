@@ -207,16 +207,7 @@ fn migrate_scale_default(conn: &Connection) {
     );
 }
 
-/// Saved mute flag and volume for the tray Mute item.
-pub fn load_volume_state(conn: &Connection) -> Option<(f64, bool)> {
-    conn.query_row(
-        "SELECT volume, muted FROM volume_state WHERE id = 1",
-        [],
-        |row| Ok((row.get::<_, f64>(0)?, row.get::<_, i64>(1)? != 0)),
-    )
-    .ok()
-}
-
+/// Saved mute flag and volume copy kept for the tray Mute item.
 pub fn save_volume_state(conn: &Connection, volume: f64, muted: bool) -> Result<(), String> {
     conn.execute(
         "INSERT INTO volume_state (id, volume, muted) VALUES (1, ?1, ?2)

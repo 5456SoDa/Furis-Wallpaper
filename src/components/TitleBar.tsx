@@ -74,7 +74,7 @@ export function TitleBar({ language }: { language: Language }) {
           aria-label={t(language, "win.close")}
           title={t(language, "win.close")}
           className={`${btn} hover:bg-[#D92B2B] hover:text-white`}
-          onClick={() => void win.hide().catch(() => {})}
+          onClick={() => void win.close().catch(() => {})}
         >
           <X size={16} strokeWidth={1.5} />
         </button>

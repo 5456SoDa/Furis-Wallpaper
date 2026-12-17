@@ -8,6 +8,7 @@ import {
   loadManagerState,
   saveCollectionsCmd,
   saveSettingsCmd,
+  setAudio,
   setPlaylist,
   setPointer,
   setWindowGlass,
@@ -33,7 +34,6 @@ import { useWallpaper } from "./hooks/useWallpaper";
 import { TitleBar } from "./components/TitleBar";
 import { useDaemonStore, useSettingsStore, useToastStore, useUiStore } from "./store";
 import { t } from "./i18n";
-import { parseOptionalFps } from "./fps";
 import {
   GLASS_PRESETS,
   isHexColour,
@@ -189,6 +189,44 @@ function App() {
     })();
     return () => { cancelled = true; };
   }, [setSettings, setHydrated]);
+
+  // The tray menu can change mute from outside the window; reload settings
+  // when it does so the UI shows the same state.
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen("furis://settings-changed", async () => {
+          try {
+            const persisted = await loadManagerState();
+            if (cancelled) return;
+            useSettingsStore.getState().setSettings({
+              ...persisted.settings,
+              favorites: persisted.favorites,
+              recent: persisted.recent,
+              playlist: persisted.playlist,
+              playlistEnabled: persisted.playlistMeta.enabled,
+              playlistMinutes: persisted.playlistMeta.minutes,
+              playlistSeconds: persisted.playlistMeta.seconds,
+              shufflePlaylist: persisted.playlistMeta.shuffle,
+            });
+          } catch {
+            // Keep the current settings when the store cannot be read.
+          }
+        }),
+      )
+      .then((stop) => {
+        if (cancelled) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   // Persist to SQLite (debounced) once hydrated. localStorage is no longer
   // written for settings; it only holds the first-launch import source.
@@ -383,14 +421,6 @@ function App() {
     ): WallpaperConfig | null => {
       const source = sourceFor(item.kind, item.path);
       if (!source) return null;
-      const fps = parseOptionalFps(active.fpsCap);
-      if (!fps.ok) {
-        throw new Error(t(active.language, "app.fpsError", { label: t(active.language, "app.fpsLabel") }));
-      }
-      const battery = parseOptionalFps(active.batteryFps);
-      if (!battery.ok) {
-        throw new Error(t(active.language, "app.fpsError", { label: t(active.language, "app.batteryLabel") }));
-      }
       return {
         id: `local:${item.path}`,
         source,
@@ -398,12 +428,14 @@ function App() {
         playback: { rate: active.rate, looping: active.looping, muted: active.muted },
         audio_reactive: active.audioReactive,
         volume: active.volume,
-        fps_cap: fps.value,
+        // No frame cap: a video plays at its own frame rate, and the
+        // renderer paces scenes at their own speed.
+        fps_cap: null,
         scale: active.scale,
         pause_on_fullscreen: active.pauseOnFullscreen,
         pause_on_game: active.pauseOnGame,
         react_to_mouse: active.reactToMouse,
-        battery_fps: battery.value,
+        battery_fps: null,
         render_scale: active.renderScale,
         battery_static: active.batteryStatic,
         gpu_preference: active.gpuPreference,
@@ -523,10 +555,9 @@ function App() {
     settings.muted,
     settings.volume,
     settings.scale,
-    settings.fpsCap,
-    settings.batteryFps,
     settings.pauseOnFullscreen,
     settings.pauseOnGame,
+    settings.reactToMouse,
     settings.renderScale,
     settings.batteryStatic,
     settings.gpuPreference,
@@ -535,7 +566,7 @@ function App() {
 
   // Poll the daemon playlist status for the countdown display.
   useEffect(() => {
-    if (!daemon.running || !settings.playlistEnabled || settings.playlist.length === 0) {
+    if (!daemonRunning || !settings.playlistEnabled || settings.playlist.length === 0) {
       setCountdownSeconds(null);
       return;
     }
@@ -547,7 +578,7 @@ function App() {
         setCountdownSeconds(status.next_in_secs);
         if (status.current_id !== playlistCurrentRef.current) {
           playlistCurrentRef.current = status.current_id;
-          await daemon.refresh();
+          await daemonRefresh();
         }
       } catch {
         // Daemon went away; the offline banner already explains it.
@@ -559,7 +590,7 @@ function App() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [daemon, daemon.running, settings.playlistEnabled, settings.playlist.length]);
+  }, [daemonRefresh, daemonRunning, settings.playlistEnabled, settings.playlist.length]);
 
   const handlePauseTarget = useCallback(
     async (target: MonitorTarget, paused: boolean) => {
@@ -679,12 +710,48 @@ function App() {
   // when the inspected wallpaper is the one playing on the current scope,
   // re-apply it to the daemon shortly after the last change. No DB split.
   const liveTuningTimer = useRef<number | null>(null);
+  const audioTimer = useRef<number | null>(null);
   const handleUpdateSettings = useCallback(
     (partial: Partial<ManagerSettings>) => {
-      const next = { ...settingsRef.current, ...partial };
+      const previous = settingsRef.current;
+      const next = { ...previous, ...partial };
       useSettingsStore.getState().setSettings(next);
-      const tuningKeys: (keyof ManagerSettings)[] = ["scale", "rate", "volume", "muted", "audioReactive"];
-      const touched = tuningKeys.some((k) => k in partial);
+      // Only real changes count: callers may pass the whole settings object.
+      const volumeChanged = partial.volume !== undefined && partial.volume !== previous.volume;
+      const muteChanged = partial.muted !== undefined && partial.muted !== previous.muted;
+      // Mute and volume go straight to the running wallpaper. The one case
+      // that needs a reload is unmuting a video or GIF that started with no
+      // audio device at all.
+      if ((volumeChanged || muteChanged) && daemonRef.current.running) {
+        const unmuting = muteChanged && partial.muted === false && previous.muted;
+        if (
+          unmuting &&
+          activeSavedMatch &&
+          needsReloadForAudio(activeSavedMatch.kind, activeSavedMatch.path)
+        ) {
+          if (liveTuningTimer.current !== null) window.clearTimeout(liveTuningTimer.current);
+          const item = activeSavedMatch;
+          const target = scopeRef.current;
+          liveTuningTimer.current = window.setTimeout(() => {
+            liveTuningTimer.current = null;
+            void applySaved(item, target, next);
+          }, 120);
+        } else {
+          if (audioTimer.current !== null) window.clearTimeout(audioTimer.current);
+          audioTimer.current = window.setTimeout(() => {
+            audioTimer.current = null;
+            void setAudio(
+              scopeRef.current,
+              muteChanged ? next.muted : null,
+              volumeChanged ? next.volume : null,
+            ).catch(() => {});
+          }, 60);
+        }
+      }
+      const tuningKeys: (keyof ManagerSettings)[] = ["scale", "rate", "audioReactive"];
+      const touched = tuningKeys.some(
+        (k) => previous[k] !== undefined && partial[k] !== undefined && partial[k] !== previous[k],
+      );
       if (!touched) return;
       const insp = inspection;
       if (!insp || !isPlayableKind(insp.kind) || !daemonRef.current.running) return;
@@ -700,7 +767,7 @@ function App() {
         void applySaved(item, target, next);
       }, 350);
     },
-    [applySaved, inspection],
+    [applySaved, activeSavedMatch, inspection],
   );
 
   const handleVolumeChange = useCallback(
@@ -711,17 +778,8 @@ function App() {
   );
 
   const handleToggleMute = useCallback(() => {
-    const nextMuted = !settingsRef.current.muted;
-    const nextSettings = { ...settingsRef.current, muted: nextMuted };
-    useSettingsStore.getState().setSettings(nextSettings);
-    if (
-      activeSavedMatch &&
-      daemon.running &&
-      needsReloadForAudio(activeSavedMatch.kind, activeSavedMatch.path)
-    ) {
-      void applySaved(activeSavedMatch, scopeRef.current, nextSettings);
-    }
-  }, [activeSavedMatch, applySaved, daemon.running]);
+    handleUpdateSettings({ muted: !settingsRef.current.muted });
+  }, [handleUpdateSettings]);
 
   const handleRestartDaemon = useCallback(async () => {
     if (daemon.running) {
@@ -781,6 +839,16 @@ function App() {
       }
 
       if (isEditable) return;
+
+      // Plain-key shortcuts stay off while a dialog or the detail drawer is open.
+      if (
+        useUiStore.getState().shortcutsOpen ||
+        useUiStore.getState().detailOpen ||
+        useUiStore.getState().mobileNavOpen ||
+        !settingsRef.current.onboardingSeen
+      ) {
+        return;
+      }
 
       if (event.key === "/") {
         event.preventDefault();
@@ -881,13 +949,11 @@ function App() {
           monitors={daemon.monitors}
           scope={scope}
           onChangeScope={setScope}
-          telemetry={daemon.telemetry}
           canApply={canApply}
           applyPending={wallpaper.pending}
           onApply={() => void onApplyInspected()}
           onAdd={() => setPage("import")}
           onOpenMobileNav={() => setMobileNavOpen(true)}
-          onOpenDisplays={() => setPage("displays")}
           onSearchFocus={() => { setPage("library"); window.setTimeout(() => searchInputRef.current?.focus(), 0); }}
           language={settings.language}
         />
@@ -1076,7 +1142,7 @@ function App() {
           {page === "settings" ? (
             <SettingsPanel
               settings={settings}
-              onChange={(next) => useSettingsStore.getState().setSettings(next)}
+              onChange={(next) => handleUpdateSettings(next)}
               onNotify={(tone, title, detail) => toasts.push(tone, title, detail)}
               daemonRunning={daemon.running}
               daemonBusy={daemon.reconnecting}

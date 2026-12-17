@@ -9,7 +9,8 @@
     "test": "bun test",
     "preview": "vite preview",
     "tauri": "tauri",
-    "sidecar": "node scripts/prepare-sidecar.mjs"
+    "sidecar": "node scripts/prepare-sidecar.mjs",
+    "mpv": "node scripts/prepare-mpv.mjs"
   },
   "dependencies": {
     "@fontsource-variable/anuphan": "5.3.1",

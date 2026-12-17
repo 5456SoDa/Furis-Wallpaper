@@ -86,6 +86,24 @@ export function Sidebar({
     return () => window.removeEventListener("keydown", onKey);
   }, [mobileOpen, onCloseMobile]);
 
+  // The engine popover closes on a click outside it or on Escape.
+  useEffect(() => {
+    if (!engineOpen) return;
+    const onDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-engine-popover]")) return;
+      setEngineOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setEngineOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [engineOpen]);
+
   const items: NavItem[] = [
     {
       id: "library",
@@ -133,6 +151,7 @@ export function Sidebar({
     <div
       role="dialog"
       aria-label={t(language, "nav.enginePopover")}
+      data-engine-popover
       className={`absolute z-30 rounded-[var(--radius-md)] border border-border bg-popover p-3 shadow-[var(--shadow-overlay)] ${
         compact ? "bottom-full left-2 mb-2 w-56" : "inset-x-2 bottom-full mb-2"
       }`}
@@ -334,6 +353,7 @@ export function Sidebar({
               <div className="relative">
                 <button
                   type="button"
+                  data-engine-popover
                   onClick={() => setEngineOpen((v) => !v)}
                   aria-expanded={engineOpen}
                   aria-label={`${t(language, "nav.enginePopover")}: ${engineLabel}`}
@@ -365,6 +385,7 @@ export function Sidebar({
               <div className="relative">
                 <button
                   type="button"
+                  data-engine-popover
                   onClick={() => setEngineOpen((v) => !v)}
                   aria-expanded={engineOpen}
                   aria-label={`${t(language, "nav.enginePopover")}: ${engineLabel}`}

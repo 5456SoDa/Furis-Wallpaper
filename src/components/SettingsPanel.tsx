@@ -26,7 +26,7 @@ import type { ExtensionStatus, ScaleMode } from "../types";
 import { t, type Language, type TranslationKey } from "../i18n";
 import { useUiStore } from "../store";
 import { IconCheckCircle, IconFolder, IconKeyboard, IconLink, IconRefresh, IconStop } from "./ui/Icons";
-import { Badge, Button, Field, SegmentedControl, Slider, Switch } from "./ui/Primitives";
+import { Badge, Button, SegmentedControl, Slider, Switch } from "./ui/Primitives";
 
 interface SettingsPanelProps {
   settings: ManagerSettings;
@@ -62,19 +62,6 @@ const GPU_OPTIONS: { value: ManagerSettings["gpuPreference"]; labelKey: Translat
   { value: "auto", labelKey: "settings.gpuAuto" },
   { value: "discrete", labelKey: "settings.gpuDiscrete" },
   { value: "integrated", labelKey: "settings.gpuIntegrated" },
-];
-
-const FPS_PRESETS: { label?: string; labelKey?: TranslationKey; value: string }[] = [
-  { labelKey: "settings.uncapped", value: "" },
-  { label: "30", value: "30" },
-  { label: "60", value: "60" },
-];
-
-const BATTERY_PRESETS: { label?: string; labelKey?: TranslationKey; value: string }[] = [
-  { label: "15 fps", value: "15" },
-  { label: "24 fps", value: "24" },
-  { label: "30 fps", value: "30" },
-  { labelKey: "settings.same", value: "" },
 ];
 
 const LANGUAGE_OPTIONS: { value: Language; label: string }[] = [
@@ -183,41 +170,6 @@ function SwitchRow({
         disabled={disabled}
       />
     </div>
-  );
-}
-
-function PresetButtons({
-  options,
-  value,
-  language,
-  onSelect,
-}: {
-  options: { label?: string; labelKey?: TranslationKey; value: string }[];
-  value: string;
-  language: Language;
-  onSelect: (value: string) => void;
-}) {
-  return (
-    <>
-      {options.map((preset) => {
-        const active = value === preset.value;
-        return (
-          <button
-            key={preset.value}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onSelect(preset.value)}
-            className={`inline-flex h-8 min-w-9 items-center justify-center rounded-[var(--radius-sm)] border px-2.5 text-xs font-medium tabular-nums transition-colors ${
-              active
-                ? "border-primary bg-primary-tint text-primary-ink"
-                : "border-border bg-surface-1 text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            {preset.labelKey ? t(language, preset.labelKey) : preset.label}
-          </button>
-        );
-      })}
-    </>
   );
 }
 
@@ -782,55 +734,6 @@ export function SettingsPanel({
             description={t(language, "settings.performanceHint")}
           />
 
-          <div className="border-b border-border py-4 last:border-b-0">
-            <Field
-              id="settings-fps-cap"
-              label={t(language, "settings.fpsCapLabel")}
-              hint={t(language, "settings.fpsCapHint")}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  id="settings-fps-cap"
-                  inputMode="numeric"
-                  value={settings.fpsCap}
-                  placeholder={t(language, "settings.uncapped")}
-                  onChange={(event) => patch({ fpsCap: event.currentTarget.value })}
-                  className="h-9 w-24 rounded-[var(--radius-sm)] border border-border bg-input px-2.5 font-mono text-xs tabular-nums text-foreground"
-                />
-                <PresetButtons
-                  options={FPS_PRESETS}
-                  value={settings.fpsCap}
-                  language={language}
-                  onSelect={(fpsCap) => patch({ fpsCap })}
-                />
-              </div>
-            </Field>
-          </div>
-
-          <div className="border-b border-border py-4 last:border-b-0">
-            <Field
-              id="settings-battery-fps"
-              label={t(language, "settings.batteryFps")}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  id="settings-battery-fps"
-                  inputMode="numeric"
-                  value={settings.batteryFps}
-                  placeholder={t(language, "settings.same")}
-                  onChange={(event) => patch({ batteryFps: event.currentTarget.value })}
-                  className="h-9 w-24 rounded-[var(--radius-sm)] border border-border bg-input px-2.5 font-mono text-xs tabular-nums text-foreground"
-                />
-                <PresetButtons
-                  options={BATTERY_PRESETS}
-                  value={settings.batteryFps}
-                  language={language}
-                  onSelect={(batteryFps) => patch({ batteryFps })}
-                />
-              </div>
-            </Field>
-          </div>
-
           <SettingRow
             label={t(language, "settings.renderScale")}
             description={t(language, "settings.renderScaleHint")}
@@ -1138,9 +1041,16 @@ export function SettingsPanel({
               onClick={() => {
                 onChange({
                   ...defaultSettings,
+                  // Keep the user's folder and tour state; reset only preferences.
+                  libraryPath: settings.libraryPath,
+                  onboardingSeen: true,
                   favorites: settings.favorites,
                   recent: settings.recent,
                   playlist: settings.playlist,
+                  playlistEnabled: settings.playlistEnabled,
+                  playlistMinutes: settings.playlistMinutes,
+                  playlistSeconds: settings.playlistSeconds,
+                  shufflePlaylist: settings.shufflePlaylist,
                 });
                 onNotify("info", t(language, "settings.resetDone"));
               }}

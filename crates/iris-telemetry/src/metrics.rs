@@ -223,8 +223,11 @@ fn sample_loop(
     );
     system.refresh_cpu_usage();
     system.refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
+    // Only this process is read (engine_cpu and engine_ram_used). Scanning
+    // every process each second was pure waste.
+    let own = [sysinfo::Pid::from(std::process::id() as usize)];
     system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
+        ProcessesToUpdate::Some(&own),
         true,
         ProcessRefreshKind::new().with_cpu().with_memory(),
     );
@@ -244,7 +247,7 @@ fn sample_loop(
         system.refresh_cpu_usage();
         system.refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
         system.refresh_processes_specifics(
-            ProcessesToUpdate::All,
+            ProcessesToUpdate::Some(&own),
             true,
             ProcessRefreshKind::new().with_cpu().with_memory(),
         );

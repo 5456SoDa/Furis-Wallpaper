@@ -10,7 +10,10 @@ mod instance;
 mod particles;
 mod scene;
 
-pub use audio::{bands_from_samples, engine_protocol, smooth_sample, AudioEngine, AudioFftData};
+pub use audio::{
+    audio_started, bands_from_samples, engine_protocol, set_audio_active, smooth_sample,
+    snapshot_current, AudioEngine, AudioFftData,
+};
 pub use error::Error;
 pub use instance::ParticleInstance;
 pub use particles::{Emitter, ParticleDef, FIXED_DT, MAX_PARTICLES};

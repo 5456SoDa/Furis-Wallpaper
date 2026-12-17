@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "resources": [
+      "../LICENSE",
+      "../NOTICE",
+      "resources/mpv/mpv.exe",
+      "resources/mpv/d3dcompiler_43.dll",
+      "resources/mpv/LICENSE.GPL",
+      "resources/mpv/Copyright"
+    ]
+  }
+}

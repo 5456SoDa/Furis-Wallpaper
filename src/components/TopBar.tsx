@@ -1,4 +1,4 @@
-import type { MonitorInfo, MonitorTarget, PageId, TelemetryReport } from "../types";
+import type { MonitorInfo, MonitorTarget, PageId } from "../types";
 import { monitorLabel, targetLabel, targetKey } from "../types";
 import { IconDisplay, IconMenu, IconPlus } from "./ui/Icons";
 import { t, type Language, type TranslationKey } from "../i18n";
@@ -9,13 +9,11 @@ interface TopBarProps {
   monitors: MonitorInfo[];
   scope: MonitorTarget;
   onChangeScope: (next: MonitorTarget) => void;
-  telemetry: TelemetryReport | null;
   canApply: boolean;
   applyPending: boolean;
   onApply: () => void;
   onAdd: () => void;
   onOpenMobileNav: () => void;
-  onOpenDisplays: () => void;
   onSearchFocus: () => void;
   language: Language;
 }
@@ -33,7 +31,6 @@ export function TopBar({
   monitors,
   scope,
   onChangeScope,
-  telemetry: _telemetry,
   canApply,
   applyPending,
   onApply,

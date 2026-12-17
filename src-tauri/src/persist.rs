@@ -46,7 +46,9 @@ pub fn load_manager_state(state: State<'_, StoreState>) -> Result<ManagerPersist
 #[tauri::command]
 pub fn save_settings_cmd(state: State<'_, StoreState>, settings: Settings) -> Result<(), String> {
     with_conn(&state, |conn| {
-        store::save_settings_blocking(conn, &settings)
+        store::save_settings_blocking(conn, &settings)?;
+        // Keep the tray's volume copy in step with the settings the UI saves.
+        store::save_volume_state(conn, settings.volume, settings.muted)
     })
 }
 

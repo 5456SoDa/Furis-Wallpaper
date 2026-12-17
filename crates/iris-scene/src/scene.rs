@@ -6,7 +6,6 @@ use iris_pkg::{DecodedTexture, ElementKind, Scene, SceneObject, SceneVec};
 use iris_render::{DrawSpan, LayerBlend};
 use serde_json::Value;
 
-use crate::audio::AudioEngine;
 use crate::instance::{push_bytes, ParticleInstance};
 use crate::particles::{Emitter, ParticleDef};
 
@@ -248,7 +247,7 @@ impl SceneRuntime {
         viewport: [f32; 2],
         time: f32,
     ) -> Tick {
-        let audio = AudioEngine::shared().snapshot();
+        let audio = crate::audio::snapshot_current();
         let key = (pointer, [viewport[0].to_bits(), viewport[1].to_bits()]);
         if self.sprite_key != Some(key) {
             self.rebuild_sprites(pointer, viewport);

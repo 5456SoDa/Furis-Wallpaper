@@ -501,7 +501,7 @@ pub(crate) fn average_texture_hex(texture: &DecodedTexture) -> Option<String> {
 ///
 /// The Y plane is sampled on a grid from its own stride; the chroma
 /// planes are sampled at the matching 4:2:0 positions. Limited range.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "linux")]
 pub(crate) fn average_frame_hex(frame: &iris_video::DecodedVideoFrame) -> Option<String> {
     use iris_video::Picture;
     fn plane_at(plane: &iris_video::Plane, x: u32, y: u32) -> Option<u8> {
@@ -557,7 +557,7 @@ pub(crate) fn average_frame_hex(frame: &iris_video::DecodedVideoFrame) -> Option
     ))
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "linux")]
 fn yuv_to_rgb(y: u8, cb: u8, cr: u8, matrix: iris_video::Matrix) -> (f64, f64, f64) {
     let yy = ((f64::from(y) - 16.0) * 255.0 / 219.0).max(0.0);
     let u = f64::from(cb) - 128.0;

@@ -18,8 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use client::DaemonClient;
 use iris_core::MonitorTarget;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{Manager, RunEvent, WindowEvent};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 /// Safe Mode is set when the daemon crashes 3 times in 60 seconds. It stops
 /// the restart loop until the user presses "Try again".
@@ -60,9 +60,10 @@ pub fn run() {
         }
     };
 
+    // One source of truth for mute: the settings row the manager UI edits.
     muted.store(
-        store::load_volume_state(&conn)
-            .map(|(_, muted)| muted)
+        store::load_settings_blocking(&conn)
+            .map(|settings| settings.muted)
             .unwrap_or(false),
         Ordering::SeqCst,
     );
@@ -79,6 +80,7 @@ pub fn run() {
             commands::apply_wallpaper_command,
             commands::clear_wallpaper_command,
             commands::set_paused_command,
+            commands::set_audio_command,
             commands::inspect_wallpaper_package,
             commands::list_library,
             commands::default_library_path,
@@ -165,11 +167,7 @@ fn install_tray(
     let mute = MenuItem::with_id(
         app,
         "mute-toggle",
-        if muted_now {
-            "Unmute Wallpaper Audio"
-        } else {
-            "Mute Wallpaper Audio"
-        },
+        mute_label(muted_now),
         true,
         None::<&str>,
     )?;
@@ -188,6 +186,8 @@ fn install_tray(
     let menu_quitting = Arc::clone(&quitting);
     let menu_muted = Arc::clone(&muted);
     let mute_item = mute.clone();
+    let mute_loop_item = mute_item.clone();
+    let loop_muted = Arc::clone(&muted);
     let mut builder = TrayIconBuilder::with_id("iris")
         .menu(&menu)
         .tooltip("Furis")
@@ -217,21 +217,32 @@ fn install_tray(
                 });
             }
             "mute-toggle" => {
-                let next = !menu_muted.load(Ordering::SeqCst);
+                // The settings row is the one source of truth: the UI may have
+                // changed mute since the tray last read it. Toggle from the
+                // stored value, not from the cached menu flag.
+                let next = match app.try_state::<persist::StoreState>() {
+                    Some(state) => match state.0.lock() {
+                        Ok(conn) => match store::load_settings_blocking(&conn) {
+                            Ok(mut settings) => {
+                                let next = !settings.muted;
+                                settings.muted = next;
+                                let _ = store::save_settings_blocking(&conn, &settings);
+                                let _ = store::save_volume_state(&conn, settings.volume, next);
+                                next
+                            }
+                            Err(err) => {
+                                tracing::warn!("mute toggle: load settings: {err}");
+                                !menu_muted.load(Ordering::SeqCst)
+                            }
+                        },
+                        Err(_) => !menu_muted.load(Ordering::SeqCst),
+                    },
+                    None => !menu_muted.load(Ordering::SeqCst),
+                };
                 menu_muted.store(next, Ordering::SeqCst);
-                let _ = mute_item.set_text(if next {
-                    "Unmute Wallpaper Audio"
-                } else {
-                    "Mute Wallpaper Audio"
-                });
-                if let Some(state) = app.try_state::<persist::StoreState>() {
-                    if let Ok(conn) = state.0.lock() {
-                        let volume = store::load_settings_blocking(&conn)
-                            .map(|settings| settings.volume)
-                            .unwrap_or(1.0);
-                        let _ = store::save_volume_state(&conn, volume, next);
-                    }
-                }
+                let _ = mute_item.set_text(mute_label(next));
+                // Let an open manager window show the new mute state.
+                let _ = app.emit("furis://settings-changed", ());
                 let client = menu_client.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Err(err) = client.set_audio(None, Some(next), None).await {
@@ -253,6 +264,17 @@ fn install_tray(
                 app.exit(0);
             }
             _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            // Left click on the tray icon opens (or rebuilds) the manager.
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
         });
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
@@ -286,10 +308,23 @@ fn install_tray(
     let client_loop = client.clone();
     let loop_quitting = Arc::clone(&quitting);
     let loop_safe = Arc::clone(&safe_mode);
+    let app_loop = app.handle().clone();
+    let mute_loop_flag = loop_muted;
     tauri::async_runtime::spawn(async move {
         loop {
             if loop_quitting.load(Ordering::SeqCst) {
                 break;
+            }
+            // Keep the tray mute label in step with mute changes made in the
+            // manager window (they save straight to the settings row).
+            if let Some(state) = app_loop.try_state::<persist::StoreState>() {
+                if let Ok(conn) = state.0.lock() {
+                    if let Ok(settings) = store::load_settings_blocking(&conn) {
+                        if mute_loop_flag.swap(settings.muted, Ordering::SeqCst) != settings.muted {
+                            let _ = mute_loop_item.set_text(mute_label(settings.muted));
+                        }
+                    }
+                }
             }
             let text = if loop_safe.load(Ordering::SeqCst) {
                 "Furis: Safe Mode — desktop wallpaper restored".to_owned()
@@ -425,6 +460,14 @@ fn restore_original_wallpaper() -> bool {
     {
         let _ = path;
         false
+    }
+}
+
+fn mute_label(muted: bool) -> &'static str {
+    if muted {
+        "Unmute Wallpaper Audio"
+    } else {
+        "Mute Wallpaper Audio"
     }
 }
 

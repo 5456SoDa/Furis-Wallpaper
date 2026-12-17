@@ -691,27 +691,31 @@ fn write_sampled(
         .ok()
         .and_then(|width| width.checked_mul(texel_bytes))
         .ok_or_else(|| Error::Upload(format!("plane width {} overflows", plane.width)))?;
-    let stride = align_rows_into(staging, width_bytes, plane.height, plane.stride, plane.data)?;
-    let stride = u32::try_from(stride)
-        .map_err(|_| Error::Upload(format!("stride {stride} does not fit in u32")))?;
+    let (stride, source) =
+        aligned_rows(staging, width_bytes, plane.height, plane.stride, plane.data)?;
     write_plane(
         queue,
         texture,
         plane.width.max(1),
         plane.height.max(1),
         stride,
-        staging,
+        source,
     );
     Ok(())
 }
 
-fn align_rows_into(
-    staging: &mut Vec<u8>,
+/// Rows of `data` with `bytes_per_row` a multiple of the wgpu copy alignment.
+///
+/// When the source stride already has that alignment (common for 3840-wide
+/// video) the source slice is returned directly, with no staging copy. Only
+/// an unaligned stride is repacked into `staging`, whose buffer is reused.
+fn aligned_rows<'a>(
+    staging: &'a mut Vec<u8>,
     width_bytes: usize,
     height: u32,
     stride: usize,
-    data: &[u8],
-) -> Result<usize, Error> {
+    data: &'a [u8],
+) -> Result<(u32, &'a [u8]), Error> {
     if width_bytes == 0 || height == 0 {
         return Err(Error::Upload("plane has a zero dimension".to_owned()));
     }
@@ -727,20 +731,14 @@ fn align_rows_into(
     let bytes = padded
         .checked_mul(rows)
         .ok_or_else(|| Error::Upload("padded plane overflows".to_owned()))?;
+    let stride_u32 = u32::try_from(padded)
+        .map_err(|_| Error::Upload(format!("stride {padded} does not fit in u32")))?;
     if stride == padded {
-        // Fast path: rows already aligned (common at 3840 wide). Upload the
-        // source slice directly through staging without a row copy, but only
-        // the first `bytes` bytes.
-        let need = bytes.min(data.len());
-        if data.len() < bytes {
-            return Err(Error::Upload(format!(
-                "plane is {} bytes, need {bytes}",
-                data.len()
-            )));
-        }
-        staging.clear();
-        staging.extend_from_slice(&data[..need]);
-        return Ok(padded);
+        // Fast path: hand the source rows to write_texture as they are.
+        let source = data.get(..bytes).ok_or_else(|| {
+            Error::Upload(format!("plane is {} bytes, need {bytes}", data.len()))
+        })?;
+        return Ok((stride_u32, source));
     }
     if staging.len() != bytes {
         staging.resize(bytes, 0);
@@ -771,7 +769,7 @@ fn align_rows_into(
         })?;
         dest.copy_from_slice(source);
     }
-    Ok(padded)
+    Ok((stride_u32, staging.get(..bytes).unwrap_or(&[])))
 }
 
 fn pad_rows(width: u32, height: u32, rgba: &[u8]) -> Result<(Vec<u8>, u32), Error> {
@@ -820,7 +818,45 @@ fn pad_rows(width: u32, height: u32, rgba: &[u8]) -> Result<(Vec<u8>, u32), Erro
 
 #[cfg(test)]
 mod tests {
-    use super::{rgba_picture_matches, PictureSize};
+    use super::{aligned_rows, rgba_picture_matches, PictureSize};
+
+    #[test]
+    fn an_aligned_stride_uploads_the_source_without_staging() {
+        // 256 bytes per row is already the wgpu copy alignment.
+        let data: Vec<u8> = (0..1024).map(|i| (i % 251) as u8).collect();
+        let mut staging = Vec::new();
+        let (stride, rows) = aligned_rows(&mut staging, 256, 4, 256, &data).expect("aligned");
+        assert_eq!(stride, 256);
+        assert_eq!(rows.len(), 1024);
+        assert_eq!(rows.as_ptr(), data.as_ptr(), "source must not be copied");
+        assert!(staging.is_empty(), "staging must stay untouched");
+    }
+
+    #[test]
+    fn an_unaligned_stride_is_padded_into_staging() {
+        // 64 bytes per row: 3 rows of 64 bytes, padded to 256 per row.
+        let data: Vec<u8> = (0..192).map(|i| (i % 251) as u8).collect();
+        let mut staging = Vec::new();
+        let (stride, rows) = aligned_rows(&mut staging, 64, 3, 64, &data).expect("padded");
+        assert_eq!(stride, 256);
+        assert_eq!(rows.len(), 768);
+        for line in 0..3 {
+            let src = line * 64;
+            let dst = line * 256;
+            assert_eq!(&rows[dst..dst + 64], &data[src..src + 64]);
+        }
+        // A second call reuses the same allocation.
+        let ptr = staging.as_ptr();
+        let _ = aligned_rows(&mut staging, 64, 3, 64, &data).expect("padded again");
+        assert_eq!(staging.as_ptr(), ptr);
+    }
+
+    #[test]
+    fn an_aligned_stride_with_a_short_plane_is_an_error() {
+        let data = vec![0u8; 100];
+        let mut staging = Vec::new();
+        assert!(aligned_rows(&mut staging, 256, 1, 256, &data).is_err());
+    }
 
     #[test]
     fn rgba_upload_reallocates_when_size_changes() {

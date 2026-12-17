@@ -9,7 +9,6 @@ describe("sanitizeSettings", () => {
       volume: 0.25,
       rate: 2,
       muted: true,
-      fpsCap: "30",
       libraryPath: "/somewhere",
       favorites: [{ path: "/a", kind: "video", title: "A" }],
     });
@@ -18,7 +17,6 @@ describe("sanitizeSettings", () => {
     expect(next.volume).toBe(0.25);
     expect(next.rate).toBe(2);
     expect(next.muted).toBe(true);
-    expect(next.fpsCap).toBe("30");
     expect(next.libraryPath).toBe("/somewhere");
     expect(next.favorites).toHaveLength(1);
   });
@@ -32,7 +30,6 @@ describe("sanitizeSettings", () => {
       muted: "yes",
       looping: 1,
       renderScale: 9,
-      fpsCap: 60,
       scale: "huge",
       libraryPath: 7,
       accentColor: "red",
@@ -52,7 +49,6 @@ describe("sanitizeSettings", () => {
     expect(next.muted).toBe(defaultSettings.muted);
     expect(next.looping).toBe(defaultSettings.looping);
     expect(next.renderScale).toBe(defaultSettings.renderScale);
-    expect(next.fpsCap).toBe(defaultSettings.fpsCap);
     expect(next.scale).toBe(defaultSettings.scale);
     expect(next.libraryPath).toBe(defaultSettings.libraryPath);
     expect(next.accentColor).toBe("");

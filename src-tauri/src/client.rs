@@ -110,6 +110,7 @@ impl DaemonClient {
     }
 
     /// Liveness check. The value is the daemon protocol generation.
+    #[allow(dead_code)]
     pub async fn ping(&self) -> Result<u32, ClientError> {
         Ok(self.ping_exe().await?.0)
     }
