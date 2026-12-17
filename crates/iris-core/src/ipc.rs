@@ -1,4 +1,4 @@
-//! JSON-RPC 2.0 messages carried between the manager and `lumora-daemon`.
+//! JSON-RPC 2.0 messages carried between the manager and `furis-daemon`.
 //!
 //! Frames are length-prefixed so a payload may contain any byte:
 //!

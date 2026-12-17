@@ -109,7 +109,7 @@ pub fn visibility_script(hidden: bool) -> String {
 }
 
 /// One-shot push of the generated single-video page settings
-/// (`window.__lumoraVideo`), run before the page script so the driver
+/// (`window.__furisVideo`), run before the page script so the driver
 /// reads scale/loop/mute/rate before it plays. The FPS cap arrives
 /// separately through [`fps_cap_script`].
 pub fn video_page_script(settings: &crate::protocol::VideoPageSettings) -> String {
@@ -122,7 +122,7 @@ pub fn video_page_script(settings: &crate::protocol::VideoPageSettings) -> Strin
         1.0
     };
     format!(
-        "(function(){{window.__lumoraVideo={{scale:\"{scale}\",loop:{looping},muted:{muted},rate:{rate:.4}}};}})();"
+        "(function(){{window.__furisVideo={{scale:\"{scale}\",loop:{looping},muted:{muted},rate:{rate:.4}}};}})();"
     )
 }
 

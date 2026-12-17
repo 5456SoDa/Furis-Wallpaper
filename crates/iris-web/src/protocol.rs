@@ -470,7 +470,7 @@ fn single_video_page() -> String {
             "<video id=\"v\" autoplay loop muted playsinline></video>",
             "<div id=\"state\"><div>",
             "This computer cannot play this video codec (VP9/AV1). ",
-            "Install the Microsoft VP9 or AV1 Video Extensions, then restart Lumora.",
+            "Install the Microsoft VP9 or AV1 Video Extensions, then restart Furis.",
             "<div id=\"codec-links\">",
             "Links: VP9 {vp9} \u{00b7} AV1 {av1}",
             "</div></div></div>",

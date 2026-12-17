@@ -1,4 +1,4 @@
-//! Shared contract between the Iris manager and `lumora-daemon`.
+//! Shared contract between the Furis manager and `furis-daemon`.
 //!
 //! This crate owns the JSON-RPC messages, the daemon configuration schema,
 //! process logging, and the async length-prefixed frame helpers. The Linux
