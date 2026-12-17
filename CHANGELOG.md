@@ -2,7 +2,92 @@
 
 All notable changes to Furis are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Furis uses SemVer: `0.3.x` is a patch line.
+Furis uses SemVer.
+
+## [0.4.1] - 2026-12-17
+
+### Added
+
+- In-app update download. The update banner and Settings > About now have an
+  **Update now** action backed by the `install_update` command. It fetches the
+  latest GitHub release, requires a newer version, selects the Windows NSIS
+  installer (`*_x64-setup.exe` / `*_arm64-setup.exe`) or Linux package
+  (`*_amd64.deb` / `*_arm64.deb`), requires the `sha256:` digest GitHub records
+  for the asset, downloads over HTTPS (redirects capped and HTTPS-only) into
+  the temp directory with a 400 MiB cap while hashing, verifies the SHA-256,
+  and only then launches the installer. Windows runs the installer with `/S`
+  and exits the manager after a short delay. Linux runs
+  `pkexec dpkg -i <package>` and exits when `pkexec` is available, otherwise
+  opens the verified `.deb` with `xdg-open` and keeps running. Failure leaves
+  Furis open and reports the error in a toast; the release download link is
+  still available.
+- Signed Workshop catalogs. `workshop_catalog` now fetches a detached Ed25519
+  signature from `<catalog-url>.sig` (128 hex characters or 64 raw bytes over
+  the exact catalog file bytes) and verifies it before parsing the catalog.
+  The public key is 64 hex characters from `FURIS_WORKSHOP_PUBLIC_KEY` at
+  runtime or compile time; a missing key, missing signature, or mismatch
+  fails closed. `scripts/sign-workshop-catalog.mjs` provides `keygen` and
+  `sign <catalog.json> <private-key.pem>` using Node's built-in `node:crypto`
+  and writes `<catalog.json>.sig`.
+- Workshop uninstall flow. Successful installs are recorded in
+  `workshop-installed.json` in the Tauri data directory with id, title, path,
+  source URL, SHA-256, and byte size. New `workshop_installed` and
+  `workshop_uninstall` commands list tracked items (pruning files removed
+  elsewhere) and remove an installed item only when its manifest-tracked path
+  resolves inside `Pictures/Furis/Imports`. Reinstalling the same item id
+  replaces the old file. The Workshop view lists installed items with an
+  Uninstall button, keeps that list available even when no catalog URL is
+  configured, and the library toolbar now always exposes the Workshop entry.
+- Linux lock and suspend probe. `iris-telemetry::SessionProbe` runs background
+  zbus threads that watch logind's session `LockedHint` on the system bus,
+  fall back to polling `GetActive` on `org.gnome.ScreenSaver` /
+  `org.freedesktop.ScreenSaver` on the session bus when logind is unavailable,
+  and track `PrepareForSleep` for suspend/resume. The daemon passes both flags
+  into `want_pause` and the web policy, so wallpapers pause while the session
+  is locked or the machine sleeps and resume afterward. A missing bus or
+  service leaves the flags false; other platforms keep using their native
+  probe.
+
+### Changed
+
+- Windows video wallpapers now play through an embedded, bundled `mpv`
+  process instead of Media Foundation. `mpv` decodes on the GPU
+  (`--hwdec=auto-safe`) and draws directly into the wallpaper window
+  (`--vo=gpu-next`, `--gpu-api=d3d11`, `--wid`). Pause, fit, looping, rate,
+  mute, and volume go through mpv JSON IPC. Muted playback starts with no
+  audio device (`--mute=yes --no-audio`); unmuting restarts the player once,
+  so Windows video wallpapers now have working audio. `mpv` runs in a
+  kill-on-close job object, and `scripts/prepare-mpv.mjs` (`bun run mpv`)
+  downloads and SHA-256-verifies the pinned GPL build plus its license files
+  before a Windows bundle. `IRIS_MPV` can point the daemon at another
+  `mpv.exe`.
+- Removed the FPS cap and battery FPS settings from the manager UI. Video is
+  paced by `mpv`; scenes and GIFs only throttle when an IPC client sends a
+  cap.
+- Mute and volume changes are sent to running wallpapers through `set_audio`;
+  unmuting a video or GIF that started with no audio device re-applies it
+  once. The manager reloads settings when the tray changes mute.
+- Playlist rotation accepts a seconds value with a draft input.
+- Scene and web audio capture resumes only when needed; the FFT thread sleeps
+  instead of waking every 16 ms while no wallpaper uses audio.
+- Windows child processes (`mpv`, `ffmpeg`, `ffprobe`) spawn with
+  `CREATE_NO_WINDOW`, so no console windows flash open.
+- Rust sources are formatted with `cargo fmt --all`.
+
+### Fixed
+
+- The manager window can be dragged again: `src-tauri/capabilities/default.json`
+  now grants `core:window:allow-start-dragging` to the title bar drag handler.
+- Scrolling quickly to the bottom of Settings no longer scrolls the whole
+  window into a blank page. `html`, `body`, and `#root` are locked to the
+  window height with `overflow: hidden` and `overscroll-behavior: none`, the
+  app shell is a positioned clipping container so off-screen absolute
+  elements cannot extend the document, and the main pane resets its scroll
+  position when switching pages. The Settings navigation also gained icons
+  and spacing.
+- Replaced leftover "Lumora" branding in daemon code, the web video fallback
+  page, and `NOTICE`. `NOTICE` now names Furis and includes the GPL notice
+  for the bundled mpv build.
 
 ## [0.4.0] - 2026-12-16
 

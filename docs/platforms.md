@@ -36,12 +36,13 @@ format is the directory scene (see the `iris-scene` crate).
 | --- | --- | --- |
 | Still image and `.pkg` preview | Yes | Yes |
 | Scene graph and particles | Yes | Yes |
-| Video and GIF | FFmpeg on a GPU layer when layer-shell exists; otherwise the Shell extension | Media Foundation (NV12) and `image` GIF into wgpu surfaces |
-| Video audio | FFmpeg audio decoded through `cpal` | None by design: Media Foundation never opens an audio stream, so Windows video stays silent |
+| Video and GIF | FFmpeg on a GPU layer when layer-shell exists; otherwise the Shell extension | Embedded `mpv` drawing into the wallpaper window (`--hwdec=auto-safe`) and `image` GIF into wgpu surfaces |
+| Video audio | FFmpeg audio decoded through `cpal` | `mpv` plays the file's audio; muted playback opens no audio device |
 | Audio spectrum | cpal capture | WASAPI loopback into the same engine |
 | Web wallpaper | WebKitGTK via `wry` | WebView2 via `wry` |
 | Desktop placement | `zwlr_layer_shell_v1` background layer | WorkerW behind the icons |
 | Fullscreen probe | Sway IPC (`SWAYSOCK`) | Foreground window versus the monitor |
+| Lock / suspend pause | logind `LockedHint` and `PrepareForSleep`, with ScreenSaver `GetActive` polling fallback | Desktop session-change and power notifications |
 | Battery | sysfs `BAT*` and `AC`/`ADP` | `GetSystemPowerStatus` |
 | IPC | Unix socket | Named pipe |
 | Checked target | `x86_64-unknown-linux-gnu` | `x86_64-pc-windows-gnu` |
@@ -71,19 +72,22 @@ layer, falling back to a still image if FFmpeg cannot open the file.
 An HTML wallpaper (`type: web`) still opens a GTK webview. On Wayland the
 desktop type hint is advisory and the compositor chooses the position.
 
-On Windows, each monitor owns its own video decoder and draws video or GIF
-frames into a wgpu surface on a `DesktopWindow` reparented onto the `WorkerW`
-behind the desktop icons (supporting both top-level `WorkerW` and Windows 11
-24H2+ child-of-`Progman` layouts, with Per-Monitor V2 DPI awareness and
-`TaskbarCreated` re-attachment on Explorer restart). A shell that never creates
-the WorkerW logs an injection warning and leaves the window borderless.
-Hardware video decode is enabled by default through Media Foundation
-hardware transforms. Set `IRIS_NO_HW_DECODE` (any value) or leave a
-`hw-decode-attempt` marker in the state directory to force software decode;
-AMD-only machines fall back to software because the AMD driver faults during
-hardware readback. Windows video has no audio by design: the Source Reader
-never opens an audio stream, so mute and volume settings apply to scenes and
-web wallpapers, not video.
+On Windows, each monitor owns its own `DesktopWindow` reparented onto the
+`WorkerW` behind the desktop icons (supporting both top-level `WorkerW` and
+Windows 11 24H2+ child-of-`Progman` layouts, with Per-Monitor V2 DPI awareness
+and `TaskbarCreated` re-attachment on Explorer restart). A shell that never
+creates the WorkerW logs an injection warning and leaves the window borderless.
+GIF and still frames draw into a wgpu surface. Video is played by a bundled
+`mpv.exe` process per monitor: the daemon passes the wallpaper window handle as
+`--wid`, and `mpv` decodes on the GPU and draws straight into that window
+through D3D11 (`--vo=gpu-next`, `--gpu-api=d3d11`, `--hwdec=auto-safe`). Pause,
+fit, rate, looping, mute, and volume are sent over a Windows named pipe with
+mpv's JSON IPC. Muted playback starts `mpv` with `--mute=yes --no-audio`, so no
+audio device is opened; unmuting restarts `mpv` once. `mpv` runs in a
+kill-on-close job object, so a daemon exit cannot leave it on the desktop. The
+daemon looks for `mpv.exe` next to itself, in `mpv/`, then in
+`resources/mpv/`, unless `IRIS_MPV` points at one. If `mpv` fails to open a
+loose video file, the daemon retries it as a generated WebView2 page.
 
 ## Linux present loop
 
@@ -103,10 +107,12 @@ monitor.
 ## Windows present loop
 
 The daemon runs a current-thread Tokio runtime. Every tick drains the window
-queue, applies policy, and presents each GPU slot. WASAPI loopback runs on its
-own thread and pushes samples into the scene audio engine. `cpal` is not opened
-on Windows. The capture stream is intentionally not stored in a lock: `cpal`
-streams are not `Sync`.
+queue, applies policy, and presents each GPU slot. Video slots have no wgpu
+surface: `mpv` paints into the window itself and paces its own frames, so the
+daemon stays on its idle period while only video plays. WASAPI loopback runs on
+its own thread and pushes samples into the scene audio engine. `cpal` is not
+opened on Windows. The capture stream is intentionally not stored in a lock:
+`cpal` streams are not `Sync`.
 
 `WM_DISPLAYCHANGE` refreshes the monitor list. Stale device names lose their
 slots. A broadcast apply fills new monitors.

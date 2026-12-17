@@ -57,14 +57,20 @@ then a software decoder. Frames are YUV or NV12 planes. The renderer converts
 them. Playback rate, looping, and mute come from `playback`. Pause freezes the
 media clock and the decoder.
 
-Windows does not use this decoder. Video decodes with Media Foundation into
-NV12 planes for wgpu, with hardware transforms enabled by default. Set
-`IRIS_NO_HW_DECODE` or leave a `hw-decode-attempt` marker in the state
-directory to force software decode; AMD-only machines fall back to software.
-Windows video has no audio by design (the Source Reader never opens an audio
-stream). GIF, including files sent as `kind: image`, uses the `image` GIF
-decoder on the same GPU slot and is capped at 600 frames, 512 MiB total, and
-16,384 px per edge.
+Windows does not use the FFmpeg decoder. Each video slot starts its own
+embedded `mpv.exe` process and passes the wallpaper window handle with
+`--wid`, so `mpv` decodes on the GPU (`--hwdec=auto-safe`) and paints directly
+into the wallpaper window through D3D11 (`--vo=gpu-next`, `--gpu-api=d3d11`).
+Pause, fit, looping, rate, mute, and volume go through `mpv`'s JSON IPC over a
+named pipe. Muted playback starts with `--mute=yes --no-audio` so no audio
+device is opened; unmuting restarts the player once to open one. `mpv` runs
+in a kill-on-close job object. The daemon looks for `mpv.exe` at `IRIS_MPV`,
+next to itself, in `mpv/`, then in `resources/mpv/`. `scripts/prepare-mpv.mjs`
+(`bun run mpv`) downloads and verifies the pinned build for Windows bundles.
+If `mpv` cannot open a loose video file, the daemon retries it through the
+generated WebView2 single-video page (`iris-web`). GIF, including files sent
+as `kind: image`, uses the `image` GIF decoder on a GPU slot and is capped at
+600 frames, 512 MiB total, and 16,384 px per edge.
 
 A compositor without `zwlr_layer_shell_v1` does not use this decoder for the
 desktop. GIF files, including those sent as `kind: image`, and video files

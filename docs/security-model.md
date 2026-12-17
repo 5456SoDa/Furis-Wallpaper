@@ -103,6 +103,38 @@ SHA-256 argument is 64 hex characters before fetching, and verify the
 downloaded bytes against that digest before extracting or installing. Catalog
 items without a valid SHA-256 are rejected.
 
+The Workshop catalog itself must be signed. `workshop_catalog` fetches the
+catalog over HTTPS with redirects disabled, then fetches `<catalog-url>.sig`
+and verifies a detached Ed25519 signature over the exact raw catalog bytes
+before parsing the JSON. The signature is 128 hex characters (or 64 raw bytes)
+and is checked against the key in `FURIS_WORKSHOP_PUBLIC_KEY` (64 hex
+characters, read at runtime or captured at compile time). There is no
+unsigned mode: if no key is configured, the `.sig` file is missing, or the
+catalog bytes changed, the catalog is rejected. Private keys stay off the
+machine; `scripts/sign-workshop-catalog.mjs` is an operator tool.
+
+Installed Workshop items are tracked in `workshop-installed.json` in the Tauri
+data directory (`%LOCALAPPDATA%\iris` on Windows, `$XDG_DATA_HOME/iris` or
+`$HOME/iris` on Linux). `workshop_uninstall` accepts only a path present in
+that manifest and refuses any path whose parent does not resolve to the
+canonical `Pictures/Furis/Imports` directory. The manifest is local state: a
+hand-edited entry pointing elsewhere cannot make Furis delete a file outside
+the imports folder, and untracked files are never removed.
+
+## Updates
+
+`install_update` contacts the GitHub releases API, accepts only a newer version
+tag, and chooses the installer asset for the host platform. The release asset
+must carry a valid `sha256:` digest in the GitHub API response; missing or
+malformed digests are an error. The download URL and every redirect must be
+HTTPS, the client follows at most five redirects, the body is capped at
+400 MiB, and the SHA-256 is computed while streaming into a temp file. A
+mismatch deletes the file and never starts it. Only a verified file is handed
+to the platform installer: the NSIS installer with `/S` on Windows (the
+manager exits after starting it), or `pkexec dpkg -i` on Linux (falling back
+to `xdg-open` without exiting). The GitHub release API still reveals the
+user's IP address to GitHub, as noted in Settings.
+
 ## Data leaving the machine
 
 The daemon does not phone home. A web wallpaper page cannot fetch network

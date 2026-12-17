@@ -145,6 +145,13 @@ policy, and the GNOME integration card.
 
 ## 6. Update to a new build
 
+From 0.4.1, the update banner and **Settings > About** offer **Update now**.
+Furis downloads the release installer over HTTPS, verifies the SHA-256 digest
+GitHub records for the asset, and starts it (`pkexec dpkg -i` on Linux, or the
+desktop installer through `xdg-open` when `pkexec` is missing; the NSIS
+installer runs with `/S` on Windows). If the update fails, Furis stays open
+and shows the error; use the manual steps below.
+
 ```bash
 git pull
 cargo build --release -p furis-daemon
@@ -189,7 +196,7 @@ cp ~/.local/bin/furis-daemon ~/.local/bin/furis-daemon.prev
 | Sidebar says **Engine offline** | Run `furis-daemon` in a terminal and read the log. A second engine on the same socket, a missing library, or no Wayland session are the usual causes. Press **Retry** once it is up. |
 | Apply says the Shell extension is not installed, disabled, or not running | Follow section 4. `gnome-extensions info iris-wallpaper@iris` tells you which case it is. "Not running" after an install means the re-login has not happened yet. |
 | A video opens as a window above the desktop on GNOME | The session is still running an older extension build. Log out and back in, then apply again. |
-| Video is silent | Check **Mute** and **Volume** in the inspector; they are sent with every Apply. |
+| Video is silent | Check **Mute** and **Volume** in the inspector; they are sent with every Apply. On Windows, video audio plays through the bundled `mpv.exe` (unmuting restarts the player once); on Linux, check the PipeWire/ALSA output device. |
 | A still image works but scenes and `.pkg` files refuse on GNOME | Expected. GNOME has no layer-shell, so GPU scenes are not available there; images, video, GIF, and web wallpapers are. |
 | The wallpaper pauses by itself | A fullscreen window or a game is in front and **Pause while another window is fullscreen** is on. |
 | Nothing happens after `systemctl --user enable --now furis-daemon` | The unit binds to `graphical-session.target`; log in to a graphical session, then check `journalctl --user -u furis-daemon`. |
@@ -197,10 +204,13 @@ cp ~/.local/bin/furis-daemon ~/.local/bin/furis-daemon.prev
 ## 9. Windows
 
 Windows is supported as a secondary platform. Build with the MSVC toolchain
-(`cargo build --release -p furis-daemon` and `bun run tauri build`), keep
-`furis-daemon.exe` next to `furis.exe`, and run `furis.exe`. Video is decoded
-with Media Foundation and GIF with the `image` decoder, then drawn through wgpu
-in a borderless window parented behind the desktop icons (web wallpapers render
-in WebView2). The Windows 11 24H2 desktop layout is handled, and the engine
-recreates its windows when Explorer restarts. No extension is needed. Video
-playback on Windows has no audio by design.
+(`cargo build --release -p furis-daemon` and `bun run tauri build`); the Tauri
+build runs `bun run mpv` to stage the pinned `mpv.exe` and license files under
+`src-tauri/resources/mpv/` for bundling. Keep `furis-daemon.exe` next to
+`furis.exe`, and run `furis.exe`. Still images, scenes, and GIF draw through
+wgpu in a borderless window parented behind the desktop icons; video plays
+through embedded `mpv` drawing into that window with D3D11, and web wallpapers
+render in WebView2. Video audio works through `mpv`: muted playback opens no
+audio device, and unmuting restarts the player once. The Windows 11 24H2
+desktop layout is handled, and the engine recreates its windows when Explorer
+restarts. No extension is needed.

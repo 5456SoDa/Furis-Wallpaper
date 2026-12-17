@@ -62,10 +62,14 @@ Adjust the directory to wherever `libclang.so` lives.
 The supported check target in this tree is `x86_64-pc-windows-gnu`. A native
 Windows build of the manager needs the
 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) runtime.
-The daemon presents with Win32. Still images, scenes, video, and GIF all use
-wgpu. Video decodes with Media Foundation to NV12 planes. GIF uses the `image`
-decoder. A web wallpaper still opens WebView2, and that window is reparented
-onto the WorkerW behind the desktop icons. FFmpeg decode stays Linux-only.
+The daemon presents with Win32. Still images, scenes, and GIF use wgpu. Video
+plays through an embedded `mpv.exe` that draws directly into each wallpaper
+window with D3D11 (`--vo=gpu-next`, `--gpu-api=d3d11`, `--hwdec=auto-safe`);
+`bun run mpv` downloads and SHA-256-verifies the pinned GPL build and stages
+its license files under `src-tauri/resources/mpv/` before a Windows bundle.
+GIF uses the `image` decoder. A web wallpaper still opens WebView2, and that
+window is reparented onto the WorkerW behind the desktop icons. FFmpeg decode
+stays Linux-only.
 
 ## Release binaries
 
@@ -97,15 +101,52 @@ bun run build
 
 `bun run build` is `tsc && vite build`. The Tauri `beforeBuildCommand` runs the
 same script plus `bun run sidecar`, which builds `furis-daemon` and stages it
-where `bundle.externalBin` expects it. Dev mode is `bun run tauri dev`, which
-starts Vite on port 1420 and then the manager; build the sidecar once with
-`bun run sidecar` if the daemon is not already on `PATH`.
+where `bundle.externalBin` expects it, and `bun run mpv`, which downloads the
+pinned `mpv` build and license files into `src-tauri/resources/mpv/` for a
+Windows bundle (it skips other platforms). Dev mode is `bun run tauri dev`,
+which starts Vite on port 1420 and then the manager; build the sidecar once
+with `bun run sidecar` if the daemon is not already on `PATH`, and run
+`bun run mpv` once on Windows before building a bundle.
 
 Frontend unit tests:
 
 ```bash
 bun test
 ```
+
+## Workshop catalog signing
+
+The Workshop page is enabled at build time with
+`VITE_WORKSHOP_CATALOG_URL=https://.../catalog.json`. The catalog must be
+signed with Ed25519, and Furis must know the public key. Set
+`FURIS_WORKSHOP_PUBLIC_KEY` to 64 hex characters (32 raw Ed25519 public key
+bytes). A runtime environment variable overrides the value captured at compile
+time with `option_env!("FURIS_WORKSHOP_PUBLIC_KEY")`.
+
+Generate a keypair and sign a catalog with Node (no extra packages):
+
+```bash
+node scripts/sign-workshop-catalog.mjs keygen
+node scripts/sign-workshop-catalog.mjs sign catalog.json private-key.pem
+```
+
+`keygen` prints the PKCS#8 private key PEM (keep it secret) and the public key
+hex. `sign` reads `catalog.json` as raw bytes and writes `catalog.json.sig`
+containing 128 lowercase hex characters over exactly those bytes. Upload both
+files next to each other: the manager fetches `<catalog-url>` and
+`<catalog-url>.sig` with redirects disabled, rejects a missing key or bad
+signature, and only then parses the JSON. Re-sign whenever the catalog bytes
+change.
+
+## Release digests for in-app updates
+
+In-app updates use the GitHub Releases API `digest` field (for example
+`sha256:...`) on each release asset. GitHub fills that field for uploaded
+assets; if a release asset has no digest, the manager refuses to download it.
+The update picks `Furis_<version>_x64-setup.exe` (or `_arm64-setup.exe`) on
+Windows and `Furis_<version>_amd64.deb` (or `_arm64.deb`) on Linux, and only
+considers releases whose tag is newer than the running build. No extra
+configuration is required.
 
 ## Engine
 
@@ -165,3 +206,10 @@ On the Windows GNU target it links WebView2 bindings instead.
 - Default features of the Linux daemon are Wayland, video, and scene audio.
   Those target dependencies are empty on the Windows check.
 - `src-tauri` uses Rust edition 2024. The workspace crates use 2021.
+- The Linux lock/suspend probe in `iris-telemetry` uses `zbus` under
+  `[target.'cfg(target_os = "linux")'.dependencies]`. It can be type-checked
+  from Windows or macOS after `rustup target add x86_64-unknown-linux-gnu`:
+
+  ```bash
+  cargo check -p iris-telemetry --target x86_64-unknown-linux-gnu --offline
+  ```

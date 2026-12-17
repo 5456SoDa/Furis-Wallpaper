@@ -54,9 +54,9 @@ exists; the tray does not send it.
 | `iris-render` | One shared `wgpu` 23 device and a surface per output. Still-image, YUV, and scene draws. |
 | `iris-backend-wayland` | `zwlr_layer_shell_v1` background layers and a `calloop` pump. Linux only. |
 | `iris-backend-windows` | WorkerW reparenting, monitor enumeration, `PeekMessageW`, WASAPI loopback. |
-| `iris-video` | VA-API, then NVDEC, then a software FFmpeg decoder on Linux. Media Foundation and the `image` GIF decoder on Windows. Planes are copied on the CPU. |
+| `iris-video` | VA-API, then NVDEC, then a software FFmpeg decoder on Linux; planes are copied on the CPU. On Windows an embedded `mpv` process per monitor (GPU decode and D3D11 draw straight into the wallpaper window) and the `image` GIF decoder. |
 | `iris-scene` | Parented layers, particle instances, lock-free FFT. Capture uses cpal except on Windows, where WASAPI pushes samples. |
-| `iris-telemetry` | 500 ms CPU, memory, network, and battery sampler. Fullscreen probe for Sway and Win32. |
+| `iris-telemetry` | 500 ms CPU, memory, network, and battery sampler. Fullscreen probe for Sway and Win32. Linux lock/suspend probe over D-Bus (logind with ScreenSaver fallback). |
 | `iris-web` | `wry` webview, `iris://` asset protocol, Wallpaper Engine JavaScript shim. |
 | `iris-daemon` | `furis-daemon` binary: IPC server, shared playlist timer (`playlist.rs`), and the platform frame loop. |
 | `src-tauri` | `furis` binary: manager shell. Edition 2024. Every other crate is edition 2021. |
@@ -84,11 +84,12 @@ wgpu 23 `Device` and `Queue` are `Arc`, shared across outputs.
 ## Slots
 
 A still image, a scene, or a video file on a layer-shell compositor
-becomes a GPU slot. On Windows, video decodes with Media Foundation and GIF
-with the `image` decoder, and both draw into the same GPU slot. A web
-wallpaper does not. `loader` classifies `type: web` and a bare `index.html`
-before the GPU loader runs, and the daemon stores those instances beside the
-GPU slots. Status, pause, resume, clear, and pointer updates cover both.
+becomes a GPU slot. On Windows, GIF draws into the `image`-decoded GPU slot
+while video plays in an embedded `mpv` process attached to the slot's
+wallpaper window (`--wid`), with no wgpu surface. A web wallpaper does not use
+a GPU slot. `loader` classifies `type: web` and a bare `index.html` before the
+GPU loader runs, and the daemon stores those instances beside the GPU slots.
+Status, pause, resume, clear, and pointer updates cover both.
 
 One output has one active wallpaper. Applying a web project removes the GPU
 slot on that output, and applying a GPU wallpaper removes the webview.
@@ -113,14 +114,18 @@ rasterization (`WEBKIT_DISABLE_COMPOSITING_MODE` on Linux,
 Wayland session or an empty monitor list logs a warning and, for a web
 wallpaper, opens a virtual 1920×1080 placement instead of aborting the process.
 
-Video that cannot use VA-API or NVDEC decodes in software. The first telemetry
-CPU sample is zero until the sampler has a second reading. A missing battery
-is reported as AC at full charge.
+Video that cannot use VA-API or NVDEC decodes in software. On Windows, a
+loose video file that `mpv` cannot open falls back to a generated WebView2
+page; if that also cannot decode it, the error names the VP9/AV1 extensions.
+The first telemetry CPU sample is zero until the sampler has a second reading.
+A missing battery is reported as AC at full charge.
 
 ## What this tree does not do
 
 - macOS presentation.
-- DMA-BUF or zero-copy video import. Frames are CPU planes, then `write_texture`.
+- DMA-BUF or zero-copy video import on Linux. Frames are CPU planes, then
+  `write_texture`; Windows video never enters the daemon because `mpv` draws
+  into the window itself.
 - Glyph atlases. Scene text is a tinted quad.
 - A config file for the daemon. `DaemonConfig::default()` is what `furis-daemon`
   serves. Tests pass a config into `run_with`.

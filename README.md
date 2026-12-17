@@ -22,23 +22,24 @@ Furis is a local live wallpaper engine for Windows 11 and Linux that renders vid
 - **Two-process engine** — `furis-daemon` owns wgpu 23 rendering, decoding, desktop integration, and audio capture; the Tauri v2 manager is a thin IPC client that can close its window and stay in the tray while the daemon keeps running.
 - **Native desktop integration** — Windows `WorkerW` / `Progman` host window with DPI and Explorer-restart recovery, Wayland `zwlr_layer_shell_v1` layers on wlroots compositors, and a bundled GNOME Shell extension for GNOME Wayland.
 - **Bilingual desktop UI** — English and Thai interface with light/dark themes, library grid/list views, multi-monitor topology, live telemetry, and a built-in playlist editor.
-- **Power-aware playback** — configurable FPS caps, battery frame limits, automatic pause for fullscreen apps and games, deep sleep for paused video on Windows, and Windows EcoQoS hints.
-- **Local-first privacy** — no telemetry uploads, loopback-only IPC with owner-restricted endpoints, HTTPS-only URL imports with private-IP and DNS-rebinding protection, and SHA-256-verified Workshop installs.
+- **Power-aware playback** — battery-aware frame limits for scenes and GIFs, automatic pause for fullscreen apps, games, and a locked or sleeping session, and Windows EcoQoS hints.
+- **Local-first privacy** — no telemetry uploads, loopback-only IPC with owner-restricted endpoints, HTTPS-only URL imports with private-IP and DNS-rebinding protection, and signed Workshop catalogs with SHA-256-verified installs and one-click uninstall.
+- **Verified in-app updates** — the manager checks GitHub releases once a day and can download, SHA-256-verify, and start the installer for a newer release.
 
 ## 📸 Screenshots
 
 | View | View |
 | --- | --- |
 | **Library**<br/>![Library view](docs/images/studio.png)<br/>Browse local folders, packages, scenes, video, GIFs, and stills. | **Displays & telemetry**<br/>![Displays and telemetry view](docs/images/displays.png)<br/>Monitor layout, live CPU/memory, and per-display controls. |
-| **Playlist & rotation**<br/>![Playlist view](docs/images/playlist.png)<br/>Rotate wallpapers on a timer with optional shuffle. | **Settings**<br/>![Settings view](docs/images/settings.png)<br/>Playback defaults, FPS caps, power policy, and GNOME integration. |
+| **Playlist & rotation**<br/>![Playlist view](docs/images/playlist.png)<br/>Rotate wallpapers on a timer with optional shuffle. | **Settings**<br/>![Settings view](docs/images/settings.png)<br/>Playback defaults, power policy, appearance, and GNOME integration. |
 | **Import from URL**<br/>![Import from URL view](docs/images/import-url.png)<br/>Fetch direct HTTPS images and videos into `Pictures/Furis/Imports`. | **Note**<br/>Captured from the 0.4.0 build in dark theme at 1280×800. |
 
 ## 🚀 Download
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| Windows 10 / 11 (x64) | `Furis_0.4.0_x64-setup.exe` | NSIS installer. Installs `furis.exe` and `furis-daemon.exe`, adds a Start menu entry and an uninstaller. |
-| Linux (x64) | `Furis_0.4.0_amd64.deb` | Debian package. Raw `furis` and `furis-daemon` binaries are also attached to the release. |
+| Windows 10 / 11 (x64) | `Furis_0.4.1_x64-setup.exe` | NSIS installer. Installs `furis.exe`, `furis-daemon.exe`, and the bundled `mpv.exe`, adds a Start menu entry and an uninstaller. |
+| Linux (x64) | `Furis_0.4.1_amd64.deb` | Debian package. Raw `furis` and `furis-daemon` binaries are also attached to the release. |
 
 Windows builds are not code-signed yet, so SmartScreen may warn on first run. Choose **More info → Run anyway**. Release assets include `SHA256SUMS.txt`; verify downloads before running them. Linux builds are experimental outside wlroots and GNOME Wayland — see [docs/platforms.md](docs/platforms.md) and [Guide.md](Guide.md).
 
@@ -48,9 +49,9 @@ Windows builds are not code-signed yet, so SmartScreen may warn on first run. Ch
 | --- | --- | --- | --- | --- |
 | **Linux — wlroots Wayland** (KDE Plasma, Hyprland, Sway) | Native `zwlr_layer_shell_v1` background layer, paced by `wl_surface.frame` | FFmpeg: VA-API, then NVDEC, then software | WebKitGTK via `wry` | PipeWire / ALSA capture for scenes; video audio via `cpal` |
 | **Linux — GNOME Wayland** | Stills via GSettings `picture-uri`; video and GIF via the bundled `iris-wallpaper@iris` extension | FFmpeg piped to the Shell extension surface | WebKitGTK via the extension host | PipeWire / ALSA capture for scenes; video audio via `cpal` |
-| **Windows 10 / 11 (x86_64)** | Borderless host window reparented onto `WorkerW` / `Progman` | Media Foundation NV12 with hardware decode by default and software fallback; `image` GIF decoder | WebView2 via `wry` | WASAPI loopback for scene/web reactivity. **Video is silent by design** |
+| **Windows 10 / 11 (x86_64)** | Borderless host window reparented onto `WorkerW` / `Progman` | Embedded `mpv` process drawing into the wallpaper window with GPU decode (`--hwdec=auto-safe`); `image` GIF decoder | WebView2 via `wry` | WASAPI loopback for scene/web reactivity; video audio through `mpv` |
 
-X11 sessions are not supported because there is no background layer to draw into; stills can still be applied on GNOME. On Windows, mute and volume controls (`set_audio`) and playlist rotation work, but video files never open an audio stream.
+X11 sessions are not supported because there is no background layer to draw into; stills can still be applied on GNOME. On Windows, mute and volume controls (`set_audio`) and playlist rotation work for video too: muted playback launches `mpv` with no audio device, and unmuting restarts it once to open one.
 
 ## 🏗 Architecture
 
@@ -75,7 +76,7 @@ flowchart LR
   end
 
   Loader --> Render["wgpu 23 + WGSL shaders"]
-  Loader --> Video["FFmpeg (Linux) / Media Foundation (Windows)"]
+  Loader --> Video["FFmpeg (Linux) / embedded mpv (Windows)"]
   Loader --> Web["wry webview + iris:// protocol"]
   Loader --> Scene["Scene runtime + FFT audio"]
   IPC --> Telemetry["CPU / RAM / network / battery / fullscreen"]
@@ -89,7 +90,7 @@ crates/
   iris-render/            wgpu 23 surfaces, pipelines, WGSL shaders
   iris-backend-wayland/   wlroots layer-shell output lifecycle
   iris-backend-windows/   WorkerW injection, monitor enumeration, WASAPI loopback, EcoQoS
-  iris-video/             FFmpeg video on Linux; Media Foundation video and GIF on Windows
+  iris-video/             FFmpeg video on Linux; embedded mpv video and GIF on Windows
   iris-scene/             2D / particle / shader scene runtime and FFT analyzer
   iris-telemetry/         CPU, memory, network, battery, fullscreen/game probes
   iris-web/               wry webview lifecycle, iris:// assets, JS telemetry bridge
@@ -109,8 +110,11 @@ Prerequisites: Rust 1.85 or newer, Bun 1.x, and the platform libraries listed in
 ```bash
 bun install
 bun run sidecar        # builds furis-daemon and stages it for Tauri externalBin
+bun run mpv            # Windows only: downloads the pinned mpv build into src-tauri/resources/mpv
 bun run tauri dev      # runs Vite on :1420 and the furis manager
 ```
+
+`bun run mpv` runs automatically before `tauri build` on Windows. Without it, video falls back to a WebView2 page (or fails); set `IRIS_MPV` to point the daemon at another `mpv.exe`.
 
 Useful commands:
 
@@ -140,9 +144,9 @@ bun test
 ## 🗺 Roadmap
 
 - [x] Persistent Safe Mode across manager restarts (0.3.1)
-- [ ] Auto-update
-- [ ] Workshop catalog signing and uninstall flow
-- [ ] Linux lock / suspend probe
+- [x] Auto-update (0.4.1)
+- [x] Workshop catalog signing and uninstall flow (0.4.1)
+- [x] Linux lock / suspend probe (0.4.1)
 - [x] Fresh screenshots from the current UI (0.4.0)
 
 ## 📚 Documentation
@@ -171,7 +175,7 @@ Furis is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE]
 ## 🇹🇭 ภาษาไทย
 
 Furis คือโปรแกรมวอลเปเปอร์มีชีวิตแบบโลคอลสำหรับ Windows 11 และ Linux รองรับวิดีโอ, GIF, เว็บอินเทอร์แอกทีฟ, ฉาก 2D/อนุภาค, ไฟล์ `.pkg` ของ Wallpaper Engine และภาพนิ่ง โดยแยกเอนจินเรนเดอร์ (`furis-daemon`) กับตัวจัดการ Tauri (`furis`) ออกจากกัน
-ดาวน์โหลดตัวติดตั้งได้ที่ [Releases](https://github.com/5456SoDa/Furis-Wallpaper/releases/latest) (`Furis_0.4.0_x64-setup.exe` สำหรับ Windows และ `Furis_0.4.0_amd64.deb` สำหรับ Linux)
-ฟีเจอร์เด่น: อินเทอร์เฟซสองภาษา EN/TH, จำกัด FPS และประหยัดพลังงาน, หยุดอัตโนมัติเมื่อเล่นเกม/เต็มจอ, เพลย์ลิสต์หมุนอัตโนมัติ, นำเข้าจาก URL แบบ HTTPS เท่านั้น และ Safe Mode ที่จำสถานะข้ามการรีสตาร์ต
+ดาวน์โหลดตัวติดตั้งได้ที่ [Releases](https://github.com/5456SoDa/Furis-Wallpaper/releases/latest) (`Furis_0.4.1_x64-setup.exe` สำหรับ Windows และ `Furis_0.4.1_amd64.deb` สำหรับ Linux)
+ฟีเจอร์เด่น: อินเทอร์เฟซสองภาษา EN/TH, โหมดประหยัดพลังงาน, หยุดอัตโนมัติเมื่อเล่นเกม/เต็มจอ/ล็อกหรือพักเครื่อง, เพลย์ลิสต์หมุนอัตโนมัติ, นำเข้าจาก URL แบบ HTTPS เท่านั้น, อัปเดตในแอปที่ตรวจ SHA-256 ก่อนติดตั้ง, เวิร์กชอปที่แคตตาล็อกลงลายมือชื่อพร้อมถอนการติดตั้ง, วิดีโอบน Windows เล่นผ่าน mpv ที่มีมาให้พร้อมเสียง และ Safe Mode ที่จำสถานะข้ามการรีสตาร์ต
 วิธี build จากซอร์ส: ติดตั้ง Rust 1.85+, Bun และไลบรารีของระบบ แล้วรัน `bun install`, `bun run sidecar`, `bun run tauri dev` (รายละเอียดใน [docs/building.md](docs/building.md))
 คู่มือใช้งานบน Linux และ GNOME Wayland อยู่ใน [Guide.md](Guide.md)

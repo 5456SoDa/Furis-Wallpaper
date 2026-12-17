@@ -1,5 +1,5 @@
-Lumora
-Copyright 2026 Ayoub Zulfiqar
+Furis
+Copyright 2026 Ayoub Zulfiqar and Furis contributors
 
 This product is licensed under the Apache License, Version 2.0.
 You may obtain a copy of the License in the LICENSE file at the root of
@@ -16,7 +16,20 @@ limitations under the License.
 Third-party components
 ----------------------
 
-Lumora links libraries that remain under their own licenses. Rust crates are
+Furis uses libraries that remain under their own licenses. Rust crates are
 recorded in Cargo.lock. JavaScript packages are recorded in bun.lock.
-Those notices are informational and do not change the license of Lumora
+Those notices are informational and do not change the license of Furis
 source files.
+
+Windows builds bundle mpv, a free media player licensed under the GNU
+General Public License, version 2 or later (GPL-2.0-or-later). The bundled
+Windows binary is an unmodified build from the shinchiro/mpv-winbuild-cmake
+project and is distributed in the installer under `resources/mpv/` together
+with `mpv.exe`, `d3dcompiler_43.dll`, `LICENSE.GPL`, and `Copyright`. mpv's
+source code is available at https://github.com/mpv-player/mpv and the build
+scripts at https://github.com/shinchiro/mpv-winbuild-cmake. The complete GPL
+text ships as `resources/mpv/LICENSE.GPL`; `scripts/prepare-mpv.mjs`
+downloads the matching upstream license files before every Windows bundle.
+
+Linux builds link the system FFmpeg libraries, which remain under their own
+license (LGPL and/or GPL depending on the distribution build).

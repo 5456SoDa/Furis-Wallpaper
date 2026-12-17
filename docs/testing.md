@@ -45,10 +45,10 @@ bun test
 | `iris-pkg` | An archive, DXT block, or scene document no longer round-trips |
 | `iris-render` | Uniform offsets or the scene shader parse moved |
 | `iris-daemon` | Load, policy, playlist, or the Linux socket ping/shutdown path broke |
-| `furis` (`src-tauri`) | Manager commands, URL import, Safe Mode, store, or client tests broke |
+| `furis` (`src-tauri`) | Manager commands, URL import, update asset/digest selection, Workshop signature verification/uninstall manifest, Safe Mode, store, or client tests broke |
 | frontend (`bun test`) | FPS validation, onboarding, settings, or Workshop helpers drifted |
 | `iris-web` | Traversal, MIME, the shim text, or web-versus-scene detection broke |
-| `iris-telemetry` | A power or fullscreen pure function changed |
+| `iris-telemetry` | A power, fullscreen, or session-probe pure function changed |
 | `iris-scene` | Particle caps or the FFT band mapping changed |
 
 Scene audio tests may print ALSA `pcm_route.c` lines when the machine has no
@@ -59,6 +59,13 @@ waits out the 3 second supervisor budget.
 ## What the suite does not cover
 
 - A real compositor, a real WorkerW, or a visible webview.
+- Live D-Bus lock/suspend signals, GitHub release downloads, or installer
+  execution. The update and signing tests cover pure asset selection, digest
+  parsing, SHA-256 checks, Ed25519 verification with a fixed vector, and
+  manifest/uninstall path guards. The Linux `zbus` probe can be type-checked
+  from another host with
+  `cargo check -p iris-telemetry --target x86_64-unknown-linux-gnu --offline`
+  after `rustup target add x86_64-unknown-linux-gnu`.
 - VA-API or NVDEC on hardware. Decode tests use fixtures that do not need a GPU.
 - The React UI in a browser. `bun run build` typechecks and bundles and
   `bun test` covers pure helpers only. Click through the manager when you
